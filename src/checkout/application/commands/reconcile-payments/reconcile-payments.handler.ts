@@ -51,7 +51,7 @@ export class ReconcilePaymentsHandler implements ICommandHandler<ReconcilePaymen
       }
       const toApply = finalPayments(found);
       if (toApply.length > 0) {
-        const applied = await this.uow.run((repos) => applyFoundPayments(repos, toApply, 'reconciler'));
+        const applied = await this.uow.run((repos) => applyFoundPayments(repos, toApply, 'reconciler', now));
         for (const alert of applied.flatMap((r) => r.alerts)) await this.alerts.notify(alert);
         if (applied.some((r) => RESOLVED_APPROVED_OUTCOMES.includes(r.outcome))) result.applied.push(purchase.id);
       }

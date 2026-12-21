@@ -9,7 +9,7 @@ async function bootstrap(): Promise<void> {
   const app = configureApp(await NestFactory.create(CheckoutModule, { rawBody: true }));
   app.enableShutdownHooks();
   await app.listen(Number(process.env.PORT ?? 3000));
-  // Expirador y reconciliador: solo al arrancar la app (en tests se disparan a mano).
+  // Expirador, reconciliador y worker de outbox: solo al arrancar la app (en tests se disparan a mano).
   app.get(CheckoutJobsScheduler).start();
 }
 

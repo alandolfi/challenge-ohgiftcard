@@ -2,6 +2,7 @@ import { Inject } from '@nestjs/common';
 import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
 import { NotFoundError, PaymentGatewayUnavailableError } from '../../../domain/errors';
 import { ALERT_NOTIFIER, AlertNotifier } from '../../ports/alert-notifier';
+import { CLOCK, Clock } from '../../ports/clock';
 import { GatewayPayment, PAYMENT_GATEWAY, PaymentGateway } from '../../ports/payment-gateway';
 import { UNIT_OF_WORK, UnitOfWork } from '../../ports/unit-of-work';
 import { applyPaymentResult } from '../../services/apply-payment-result';
@@ -22,6 +23,7 @@ export class HandlePaymentWebhookHandler
     @Inject(UNIT_OF_WORK) private readonly uow: UnitOfWork,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     @Inject(ALERT_NOTIFIER) private readonly alerts: AlertNotifier,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   async execute(cmd: HandlePaymentWebhookCommand): Promise<HandlePaymentWebhookResult> {
@@ -36,7 +38,7 @@ export class HandlePaymentWebhookHandler
 
     const result = await this.uow.run(async (repos) => {
       await repos.paymentInbox.record(confirmed.paymentId, confirmed.status, 'webhook');
-      return applyPaymentResult(repos, confirmed);
+      return applyPaymentResult(repos, confirmed, this.clock.now());
     });
 
     for (const alert of result.alerts) await this.alerts.notify(alert);

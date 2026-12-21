@@ -64,9 +64,14 @@ CREATE INDEX purchases_reconcilable
 -- Fuente de verdad del dinero.
 CREATE TABLE payments (
   payment_id   text PRIMARY KEY,
-  purchase_id  uuid NOT NULL REFERENCES purchases(id),
+  -- NULL solo para un pago aprobado cuya referencia no corresponde a ninguna compra (huérfano):
+  -- igual se registra para reembolsarlo, porque cobrado ⇒ entradas o devolución (S2).
+  purchase_id  uuid REFERENCES purchases(id),
   amount_cents int  NOT NULL CHECK (amount_cents >= 0),
   status       text NOT NULL CHECK (status IN ('CREATED','APPROVED','REJECTED','REFUND_PENDING','REFUNDED')),
+  -- true si alguna vez fue el pago ganador (APPROVED) de su compra: al completarse su reembolso
+  -- la compra pasa REFUND_PENDING → REFUNDED; el reembolso de un pago extra no la toca.
+  won          boolean NOT NULL DEFAULT false,
   -- URL de pago de la pasarela: StartPayment idempotente devuelve SIEMPRE la misma.
   checkout_url text,
   created_at   timestamptz NOT NULL DEFAULT now(),
@@ -92,16 +97,23 @@ CREATE TABLE payment_inbox (
 CREATE TABLE outbox (
   id                    bigserial PRIMARY KEY,
   type                  text NOT NULL CHECK (type IN ('ISSUE_TICKETS','REFUND_PAYMENT')),
-  purchase_id           uuid NOT NULL REFERENCES purchases(id),
+  -- NULL solo en el reembolso de un pago huérfano (sin compra).
+  purchase_id           uuid REFERENCES purchases(id),
   payment_id            text REFERENCES payments(payment_id),
   dedupe_key            text NOT NULL UNIQUE,
   status                text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','DONE','FAILED')),
   attempts              int  NOT NULL DEFAULT 0,
   had_ambiguous_attempt boolean NOT NULL DEFAULT false,
   next_attempt_at       timestamptz NOT NULL DEFAULT now(),
+  -- Lease del worker (FOR UPDATE SKIP LOCKED + locked_until). lease_token identifica al dueño del
+  -- lease: el resultado se registra solo si el token sigue siendo el suyo, así la respuesta tardía
+  -- de un worker cuyo lease venció (y otro reclamó el mensaje) no se aplica dos veces.
   locked_until          timestamptz,
+  lease_token           uuid,
   last_error            text,
-  created_at            timestamptz NOT NULL DEFAULT now()
+  created_at            timestamptz NOT NULL DEFAULT now(),
+  -- Un mensaje siempre apunta a una compra o a un pago.
+  CHECK (purchase_id IS NOT NULL OR payment_id IS NOT NULL)
 );
 
 CREATE INDEX outbox_pending ON outbox (next_attempt_at) WHERE status = 'PENDING';

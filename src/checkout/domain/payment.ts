@@ -28,7 +28,10 @@ export const SETTLED_PAYMENT_STATUSES: readonly PaymentStatus[] = ['APPROVED', '
 
 export interface Payment {
   paymentId: string;
-  purchaseId: string;
+  /** null solo para un pago aprobado huérfano (su referencia no corresponde a ninguna compra). */
+  purchaseId: string | null;
+  /** Fue (o es) el pago ganador APPROVED de su compra. */
+  won: boolean;
   amountCents: number;
   status: PaymentStatus;
   checkoutUrl: string | null;

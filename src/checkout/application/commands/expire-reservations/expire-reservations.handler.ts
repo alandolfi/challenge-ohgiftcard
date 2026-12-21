@@ -62,7 +62,7 @@ export class ExpireReservationsHandler implements ICommandHandler<ExpireReservat
     }
 
     const outcome = await this.uow.run(async (repos) => {
-      const applied = await applyFoundPayments(repos, finalPayments(found), 'expirer');
+      const applied = await applyFoundPayments(repos, finalPayments(found), 'expirer', now);
       const alerts: Alert[] = applied.flatMap((r) => r.alerts);
       if (applied.some((r) => r.outcome === 'PAID')) return { kind: 'paid' as const, alerts };
       // Bloquea la fila: un webhook concurrente aplica antes o después, nunca a la vez.

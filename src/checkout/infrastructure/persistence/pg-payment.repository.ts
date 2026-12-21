@@ -2,7 +2,7 @@ import { NewPayment, PaymentRepository } from '../../application/ports/repositor
 import { Payment, PaymentStatus } from '../../domain/payment';
 import { Queryable } from './queryable';
 
-const COLUMNS = `payment_id, purchase_id, amount_cents, status, checkout_url`;
+const COLUMNS = `payment_id, purchase_id, amount_cents, status, won, checkout_url`;
 
 function toPayment(r: any): Payment {
   return {
@@ -10,6 +10,7 @@ function toPayment(r: any): Payment {
     purchaseId: r.purchase_id,
     amountCents: r.amount_cents,
     status: r.status,
+    won: r.won,
     checkoutUrl: r.checkout_url,
   };
 }
@@ -44,7 +45,8 @@ export class PgPaymentRepository implements PaymentRepository {
 
   async transition(paymentId: string, from: readonly PaymentStatus[], to: PaymentStatus): Promise<boolean> {
     const { rowCount } = await this.db.query(
-      `UPDATE payments SET status = $3, updated_at = now() WHERE payment_id = $1 AND status = ANY($2)`,
+      `UPDATE payments SET status = $3, won = won OR $3 = 'APPROVED', updated_at = now()
+        WHERE payment_id = $1 AND status = ANY($2)`,
       [paymentId, from, to],
     );
     return rowCount === 1;

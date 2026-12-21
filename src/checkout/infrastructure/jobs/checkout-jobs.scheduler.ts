@@ -1,12 +1,14 @@
 import { Inject, Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
 import { ExpireReservationsCommand } from '../../application/commands/expire-reservations/expire-reservations.command';
+import { ProcessOutboxCommand } from '../../application/commands/process-outbox/process-outbox.command';
 import { ReconcilePaymentsCommand } from '../../application/commands/reconcile-payments/reconcile-payments.command';
 import { positiveInt } from '../../application/jobs-config';
 
 export interface CheckoutSchedulerConfig {
   expirerIntervalMs: number;
   reconcilerIntervalMs: number;
+  outboxIntervalMs: number;
 }
 
 export const CHECKOUT_SCHEDULER_CONFIG = Symbol('CheckoutSchedulerConfig');
@@ -15,6 +17,7 @@ export function checkoutSchedulerConfigFromEnv(env: NodeJS.ProcessEnv = process.
   return {
     expirerIntervalMs: positiveInt(env.EXPIRER_INTERVAL_MS, 15_000),
     reconcilerIntervalMs: positiveInt(env.RECONCILER_INTERVAL_MS, 60_000),
+    outboxIntervalMs: positiveInt(env.OUTBOX_INTERVAL_MS, 5_000),
   };
 }
 
@@ -39,6 +42,7 @@ export class CheckoutJobsScheduler implements OnApplicationShutdown {
     if (this.timers.length > 0) return;
     this.every('expire-reservations', this.config.expirerIntervalMs, () => new ExpireReservationsCommand());
     this.every('reconcile-payments', this.config.reconcilerIntervalMs, () => new ReconcilePaymentsCommand());
+    this.every('process-outbox', this.config.outboxIntervalMs, () => new ProcessOutboxCommand());
   }
 
   stop(): void {

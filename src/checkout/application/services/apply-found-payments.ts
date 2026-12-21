@@ -22,14 +22,22 @@ export async function applyFoundPayments(
   repos: TransactionalRepositories,
   payments: GatewayPayment[],
   source: PaymentNotificationSource,
+  now: Date,
 ): Promise<ApplyPaymentResult[]> {
   const results: ApplyPaymentResult[] = [];
   for (const gp of payments) {
     await repos.paymentInbox.record(gp.paymentId, gp.status, source);
-    results.push(await applyPaymentResult(repos, gp));
+    results.push(await applyPaymentResult(repos, gp, now));
   }
   return results;
 }
 
 /** Resultados en los que un pago aprobado quedó resuelto en esta aplicación (ganó o se reembolsa). */
-export const RESOLVED_APPROVED_OUTCOMES = ['PAID', 'LATE_PAID', 'LATE_REFUNDED', 'EXTRA_REFUNDED', 'MISMATCH_REFUNDED'];
+export const RESOLVED_APPROVED_OUTCOMES = [
+  'PAID',
+  'LATE_PAID',
+  'LATE_REFUNDED',
+  'EXTRA_REFUNDED',
+  'MISMATCH_REFUNDED',
+  'ORPHAN_REFUNDED',
+];

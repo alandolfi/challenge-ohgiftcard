@@ -26,6 +26,8 @@ export class InMemoryPaymentGateway implements PaymentGateway {
   unavailable = false;
   /** true = fallan solo las consultas (getPayment / findPaymentsByReference); crear sigue andando. */
   lookupUnavailable = false;
+  /** true = fallan solo los reembolsos. */
+  refundUnavailable = false;
   createCalls = 0;
   getCalls = 0;
   findByReferenceCalls = 0;
@@ -37,6 +39,7 @@ export class InMemoryPaymentGateway implements PaymentGateway {
     this.createDelayMs = 0;
     this.unavailable = false;
     this.lookupUnavailable = false;
+    this.refundUnavailable = false;
     this.createCalls = this.getCalls = this.findByReferenceCalls = this.refundCalls = 0;
   }
 
@@ -81,7 +84,7 @@ export class InMemoryPaymentGateway implements PaymentGateway {
 
   async refund(paymentId: string): Promise<void> {
     this.refundCalls++;
-    if (this.unavailable) throw new GatewayError('gateway unavailable');
+    if (this.unavailable || this.refundUnavailable) throw new GatewayError('gateway unavailable');
     const p = this.payments.get(paymentId);
     if (p) p.status = 'REFUNDED';
   }

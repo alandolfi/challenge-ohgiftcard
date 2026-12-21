@@ -14,7 +14,8 @@ export type PaymentOutcome =
   | 'REJECTED' //           pago rechazado: no cambia la compra
   | 'ALREADY_APPLIED' //    duplicado: este pago ya se resolvió
   | 'NOT_FINAL' //          la pasarela todavía no lo da por aprobado/rechazado
-  | 'UNKNOWN_REFERENCE'; // la referencia no corresponde a ninguna compra
+  | 'ORPHAN_REFUNDED' //    aprobado con referencia que no es ninguna compra: se registra y reembolsa
+  | 'UNKNOWN_REFERENCE'; // no aprobado y la referencia no corresponde a ninguna compra
 
 export interface ApplyPaymentResult {
   outcome: PaymentOutcome;
@@ -33,6 +34,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Lógica ÚNICA para aplicar el resultado de un pago re-consultado a la pasarela (plan §4,
  * "Aplicar un pago aprobado"). La comparten webhook, reconciliador y expirador.
  *
+ * `now` es el reloj de la aplicación: fecha de creación de los mensajes de outbox que encole.
+ *
  * Debe correr dentro de UnitOfWork.run. Bloquea la fila de la compra al empezar: todos los pagos
  * de una misma compra se aplican de a uno, así "gana el primer pago APROBADO" y cada decisión se
  * toma sobre el estado ya confirmado por la anterior. Las transiciones condicionales siguen siendo
@@ -41,6 +44,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function applyPaymentResult(
   repos: TransactionalRepositories,
   gp: GatewayPayment,
+  now: Date,
 ): Promise<ApplyPaymentResult> {
   const result = (outcome: PaymentOutcome, purchaseId: string | null, alerts: Alert[] = []) => ({
     outcome,
@@ -54,14 +58,30 @@ export async function applyPaymentResult(
   const purchaseId = recorded?.purchaseId ?? (UUID.test(gp.reference) ? gp.reference : null);
   const purchase = purchaseId ? await repos.purchases.findByIdForUpdate(purchaseId) : null;
   if (!purchase) {
-    // Sin compra no hay a qué asociar el cobro (FK): queda para intervención manual.
     if (gp.status !== 'APPROVED') return result('UNKNOWN_REFERENCE', null);
-    return result('UNKNOWN_REFERENCE', null, [
+    // Cobrado ⇒ entradas o devolución (S2): un pago aprobado sin compra se registra huérfano
+    // (purchase_id NULL) directo en REFUND_PENDING y se encola su reembolso.
+    if (recorded && SETTLED_PAYMENT_STATUSES.includes(recorded.status)) return result('ALREADY_APPLIED', null);
+    await repos.payments.insertIfAbsent({
+      paymentId: gp.paymentId,
+      purchaseId: null,
+      amountCents: gp.amountCents,
+      status: 'REFUND_PENDING',
+      checkoutUrl: gp.checkoutUrl,
+    });
+    await repos.outbox.enqueue({
+      type: 'REFUND_PAYMENT',
+      purchaseId: null,
+      paymentId: gp.paymentId,
+      dedupeKey: `refund:${gp.paymentId}`,
+      now,
+    });
+    return result('ORPHAN_REFUNDED', null, [
       {
         severity: 'critical',
         code: 'PAYMENT_MISMATCH',
         paymentId: gp.paymentId,
-        detail: `Pago ${gp.status} con referencia desconocida "${gp.reference}"`,
+        detail: `Pago ${gp.status} por ${gp.amountCents} con referencia desconocida "${gp.reference}": se reembolsa`,
       },
     ]);
   }
@@ -84,7 +104,7 @@ export async function applyPaymentResult(
   if (SETTLED_PAYMENT_STATUSES.includes(payment.status)) return result('ALREADY_APPLIED', purchase.id);
 
   if (gp.reference !== purchase.id || !sameAmount(gp.amountCents, purchase.amountCents)) {
-    await refund(repos, purchase, payment);
+    await refund(repos, purchase, payment, now);
     return result('MISMATCH_REFUNDED', purchase.id, [
       {
         severity: 'critical',
@@ -100,7 +120,7 @@ export async function applyPaymentResult(
   switch (purchase.status) {
     case 'RESERVED':
     case 'PAYMENT_PENDING':
-      await win(repos, purchase, payment);
+      await win(repos, purchase, payment, now);
       return result('PAID', purchase.id);
 
     case 'EXPIRED': {
@@ -112,16 +132,16 @@ export async function applyPaymentResult(
       const held = await repos.purchases.countHeldTickets(purchase.userId, purchase.eventId);
       const withinLimit = !!sector && held + purchase.quantity <= sector.maxTicketsPerAccount;
       if (withinLimit && (await repos.sectors.tryReserve(purchase.sectorId, purchase.quantity))) {
-        await win(repos, purchase, payment);
+        await win(repos, purchase, payment, now);
         return result('LATE_PAID', purchase.id);
       }
-      await refund(repos, purchase, payment);
+      await refund(repos, purchase, payment, now);
       return result('LATE_REFUNDED', purchase.id);
     }
 
     default:
       // PAID, ISSUED, REFUND_PENDING, REFUNDED: la compra ya tuvo su pago ganador.
-      await refund(repos, purchase, payment);
+      await refund(repos, purchase, payment, now);
       return result('EXTRA_REFUNDED', purchase.id);
   }
 }
@@ -132,7 +152,7 @@ function sameAmount(paidCents: number, expectedCents: number): boolean {
 }
 
 /** El pago gana: compra → PAID, pago → APPROVED y emisión encolada, todo en la misma transacción. */
-async function win(repos: TransactionalRepositories, purchase: Purchase, payment: Payment): Promise<void> {
+async function win(repos: TransactionalRepositories, purchase: Purchase, payment: Payment, now: Date): Promise<void> {
   assertTransition(purchase.status, 'PAID');
   // Con la fila bloqueada, perder alguna de estas transiciones indica un bug: abortar todo.
   if (!(await repos.purchases.transition(purchase.id, purchase.status, 'PAID'))) {
@@ -146,16 +166,18 @@ async function win(repos: TransactionalRepositories, purchase: Purchase, payment
     purchaseId: purchase.id,
     paymentId: payment.paymentId,
     dedupeKey: `issue:${purchase.id}`,
+    now,
   });
 }
 
 /** Solo el PAGO pasa a REFUND_PENDING; la compra conserva su estado (plan §5). */
-async function refund(repos: TransactionalRepositories, purchase: Purchase, payment: Payment): Promise<void> {
+async function refund(repos: TransactionalRepositories, purchase: Purchase, payment: Payment, now: Date): Promise<void> {
   await repos.payments.transition(payment.paymentId, UNSETTLED, 'REFUND_PENDING');
   await repos.outbox.enqueue({
     type: 'REFUND_PAYMENT',
     purchaseId: purchase.id,
     paymentId: payment.paymentId,
     dedupeKey: `refund:${payment.paymentId}`,
+    now,
   });
 }
