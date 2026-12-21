@@ -74,6 +74,19 @@ export class TestDatabase {
     );
   }
 
+  /**
+   * Entradas que ocupan stock del sector (RESERVED, PAYMENT_PENDING, PAID, ISSUED). Invariante de
+   * stock: available + stockHeld = capacity, pase lo que pase en paralelo.
+   */
+  async stockHeld(sectorId: string): Promise<number> {
+    const { rows } = await this.pool.query(
+      `SELECT coalesce(sum(quantity), 0)::int AS n FROM purchases
+        WHERE sector_id = $1 AND status IN ('RESERVED','PAYMENT_PENDING','PAID','ISSUED')`,
+      [sectorId],
+    );
+    return rows[0].n;
+  }
+
   /** Entradas que cuentan para el límite por cuenta (RESERVED, PAYMENT_PENDING, PAID, ISSUED). */
   async heldTickets(userId: string, eventId: string): Promise<number> {
     const { rows } = await this.pool.query(

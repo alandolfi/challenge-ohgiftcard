@@ -9,7 +9,12 @@ export class GatewayError extends Error {}
 /**
  * Pasarela simulada (S9: "podés simular la pasarela"). Configurable para reproducir fallas:
  * demora al crear, error antes de crear, timeout DESPUÉS de crear (el pago existe pero la
- * respuesta se pierde), caída total y cambios de estado/monto del lado de la pasarela.
+ * respuesta se pierde), caída total, caída solo de las consultas y cambios de estado/monto del
+ * lado de la pasarela.
+ *
+ * Nunca envía webhooks por su cuenta: aprobar un pago (`approve`) solo cambia su estado. Así el
+ * caso "el webhook nunca llega" es el default y cada test decide si y cuándo llega (y cuántas veces)
+ * ejecutando el webhook a mano.
  */
 export class InMemoryPaymentGateway implements PaymentGateway {
   private payments = new Map<string, GatewayPayment & { expiresAt: Date }>();
@@ -19,6 +24,8 @@ export class InMemoryPaymentGateway implements PaymentGateway {
   createDelayMs = 0;
   /** true = toda consulta falla (pasarela caída). */
   unavailable = false;
+  /** true = fallan solo las consultas (getPayment / findPaymentsByReference); crear sigue andando. */
+  lookupUnavailable = false;
   createCalls = 0;
   getCalls = 0;
   findByReferenceCalls = 0;
@@ -29,6 +36,7 @@ export class InMemoryPaymentGateway implements PaymentGateway {
     this.nextCreateFailure = null;
     this.createDelayMs = 0;
     this.unavailable = false;
+    this.lookupUnavailable = false;
     this.createCalls = this.getCalls = this.findByReferenceCalls = this.refundCalls = 0;
   }
 
@@ -60,14 +68,14 @@ export class InMemoryPaymentGateway implements PaymentGateway {
 
   async getPayment(paymentId: string): Promise<GatewayPayment | null> {
     this.getCalls++;
-    if (this.unavailable) throw new GatewayError('gateway unavailable');
+    if (this.unavailable || this.lookupUnavailable) throw new GatewayError('gateway unavailable');
     const p = this.payments.get(paymentId);
     return p ? toPublic(p) : null;
   }
 
   async findPaymentsByReference(reference: string): Promise<GatewayPayment[]> {
     this.findByReferenceCalls++;
-    if (this.unavailable) throw new GatewayError('gateway unavailable');
+    if (this.unavailable || this.lookupUnavailable) throw new GatewayError('gateway unavailable');
     return this.paymentsFor(reference);
   }
 

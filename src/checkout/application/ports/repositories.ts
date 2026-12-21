@@ -56,6 +56,22 @@ export interface PurchaseRepository {
   /** UPDATE ... WHERE status = from. false = otro proceso ya la movió. */
   transition(id: string, from: PurchaseStatus, to: PurchaseStatus): Promise<boolean>;
   /**
+   * Compras en `status` con expires_at <= now, las más viejas primero, como máximo `limit`.
+   * Excluye las que tienen un intento de creación de pago en curso (lease vigente).
+   */
+  findDueForExpiration(status: 'RESERVED' | 'PAYMENT_PENDING', now: Date, limit: number): Promise<Purchase[]>;
+  /**
+   * Transición condicional a EXPIRED: solo si sigue en `from` y venció (expires_at <= now).
+   * false = otro proceso la movió antes (p. ej. un pago aprobado): no se libera stock.
+   */
+  expire(id: string, from: PurchaseStatus, now: Date): Promise<boolean>;
+  /**
+   * Candidatas del reconciliador: PAYMENT_PENDING o EXPIRED creadas desde `since`, con pago
+   * iniciado o registrado; primero las que hace más que no se consultan.
+   */
+  findReconcilable(since: Date, limit: number): Promise<Purchase[]>;
+  markReconciled(id: string, at: Date): Promise<void>;
+  /**
    * Claim de StartPayment: RESERVED → PAYMENT_PENDING solo si no venció, extendiendo expires_at
    * hasta created_at + max_hold_minutes del evento y tomando el lease de intento de pago.
    * null = no se pudo (otro dispositivo ganó, o venció).

@@ -39,6 +39,11 @@ CREATE TABLE purchases (
   -- Lease de "un solo intento de crear el pago a la vez": evita que dos dispositivos (o un reintento
   -- tras timeout) creen dos pagos en la pasarela. Solo quien lo toma consulta/crea en la pasarela.
   payment_attempt_until timestamptz,
+  -- Primer claim de StartPayment (RESERVED → PAYMENT_PENDING). Marca "pago iniciado" aunque la
+  -- creación del pago haya fallado sin dejar fila en payments: el reconciliador solo consulta estas.
+  payment_started_at    timestamptz,
+  -- Última consulta del reconciliador: rota los lotes acotados (las menos recientes primero).
+  last_reconciled_at    timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, idempotency_key)
@@ -50,6 +55,10 @@ CREATE UNIQUE INDEX purchases_one_active_per_account
 
 CREATE INDEX purchases_expiring
   ON purchases (expires_at) WHERE status IN ('RESERVED','PAYMENT_PENDING');
+
+-- Candidatas del reconciliador: compras con pago iniciado que todavía pueden recibir un pago.
+CREATE INDEX purchases_reconcilable
+  ON purchases (created_at) WHERE status IN ('PAYMENT_PENDING','EXPIRED');
 
 -- Cada cobro tiene su propio ciclo: la restricción "cobrado ⇒ entradas o devolución" es por pago.
 -- Fuente de verdad del dinero.

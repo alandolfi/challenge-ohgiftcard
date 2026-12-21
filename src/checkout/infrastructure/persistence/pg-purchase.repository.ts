@@ -86,6 +86,44 @@ export class PgPurchaseRepository implements PurchaseRepository {
     return rowCount === 1;
   }
 
+  async findDueForExpiration(status: 'RESERVED' | 'PAYMENT_PENDING', now: Date, limit: number): Promise<Purchase[]> {
+    const { rows } = await this.db.query(
+      `SELECT ${COLUMNS} FROM purchases
+        WHERE status = $1 AND expires_at <= $2
+          AND (payment_attempt_until IS NULL OR payment_attempt_until <= $2)
+        ORDER BY expires_at, id
+        LIMIT $3`,
+      [status, now, limit],
+    );
+    return rows.map(toPurchase);
+  }
+
+  async expire(id: string, from: PurchaseStatus, now: Date): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      `UPDATE purchases SET status = 'EXPIRED', updated_at = now()
+        WHERE id = $1 AND status = $2 AND expires_at <= $3`,
+      [id, from, now],
+    );
+    return rowCount === 1;
+  }
+
+  async findReconcilable(since: Date, limit: number): Promise<Purchase[]> {
+    const { rows } = await this.db.query(
+      `SELECT ${COLUMNS} FROM purchases p
+        WHERE p.status IN ('PAYMENT_PENDING','EXPIRED') AND p.created_at >= $1
+          AND (p.payment_started_at IS NOT NULL
+               OR EXISTS (SELECT 1 FROM payments pm WHERE pm.purchase_id = p.id))
+        ORDER BY p.last_reconciled_at NULLS FIRST, p.created_at, p.id
+        LIMIT $2`,
+      [since, limit],
+    );
+    return rows.map(toPurchase);
+  }
+
+  async markReconciled(id: string, at: Date): Promise<void> {
+    await this.db.query(`UPDATE purchases SET last_reconciled_at = $2 WHERE id = $1`, [id, at]);
+  }
+
   async claimForPayment(id: string, now: Date, leaseUntil: Date): Promise<Purchase | null> {
     // Una sola sentencia: solo un dispositivo gana el claim. La retención total nunca supera
     // created_at + max_hold_minutes (plan §4, S12).
@@ -94,6 +132,7 @@ export class PgPurchaseRepository implements PurchaseRepository {
           SET status = 'PAYMENT_PENDING',
               expires_at = p.created_at + make_interval(mins => e.max_hold_minutes),
               payment_attempt_until = $3,
+              payment_started_at = $2,
               updated_at = now()
          FROM events e
         WHERE p.id = $1 AND p.status = 'RESERVED' AND p.expires_at > $2 AND e.id = p.event_id

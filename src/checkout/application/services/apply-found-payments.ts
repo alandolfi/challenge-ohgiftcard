@@ -1,0 +1,35 @@
+import { GatewayPayment } from '../ports/payment-gateway';
+import { PaymentNotificationSource } from '../ports/repositories';
+import { TransactionalRepositories } from '../ports/unit-of-work';
+import { ApplyPaymentResult, applyPaymentResult } from './apply-payment-result';
+
+/**
+ * Pagos encontrados por referencia (expirador y reconciliador) que tienen resultado final. Los
+ * aprobados van primero: "gana el primer pago aprobado". PENDING/EXPIRED/REFUNDED no se aplican.
+ */
+export function finalPayments(found: GatewayPayment[]): GatewayPayment[] {
+  return [
+    ...found.filter((gp) => gp.status === 'APPROVED'),
+    ...found.filter((gp) => gp.status === 'REJECTED'),
+  ];
+}
+
+/**
+ * Aplica, dentro de la transacción recibida, cada pago con la lógica ÚNICA (la misma del webhook)
+ * y deja la auditoría en payment_inbox con su origen.
+ */
+export async function applyFoundPayments(
+  repos: TransactionalRepositories,
+  payments: GatewayPayment[],
+  source: PaymentNotificationSource,
+): Promise<ApplyPaymentResult[]> {
+  const results: ApplyPaymentResult[] = [];
+  for (const gp of payments) {
+    await repos.paymentInbox.record(gp.paymentId, gp.status, source);
+    results.push(await applyPaymentResult(repos, gp));
+  }
+  return results;
+}
+
+/** Resultados en los que un pago aprobado quedó resuelto en esta aplicación (ganó o se reembolsa). */
+export const RESOLVED_APPROVED_OUTCOMES = ['PAID', 'LATE_PAID', 'LATE_REFUNDED', 'EXTRA_REFUNDED', 'MISMATCH_REFUNDED'];
