@@ -44,9 +44,13 @@ export class ReserveTicketsHandler implements ICommandHandler<ReserveTicketsComm
     if (sector.available < quantity.value) throw new SoldOutError();
 
     const amount = Money.ofCents(sector.priceCents).times(quantity.value);
-    const expiresAt = new Date(this.clock.now().getTime() + sector.reservationTtlMinutes * 60_000);
+    const createdAt = this.clock.now();
+    const expiresAt = new Date(createdAt.getTime() + sector.reservationTtlMinutes * 60_000);
 
     return this.uow.run(async ({ purchases, sectors }) => {
+      // Serializa con la re-reserva por pago tardío de la misma cuenta (no la cubre el índice de
+      // compra activa): así cada validación del límite ve las entradas confirmadas por la otra.
+      await purchases.lockAccount(cmd.userId, sector.eventId);
       const purchase = await purchases.insertIfNoConflict({
         userId: cmd.userId,
         eventId: sector.eventId,
@@ -56,6 +60,7 @@ export class ReserveTicketsHandler implements ICommandHandler<ReserveTicketsComm
         idempotencyKey: cmd.idempotencyKey,
         requestHash,
         expiresAt,
+        createdAt,
       });
 
       if (!purchase) {

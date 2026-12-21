@@ -36,6 +36,9 @@ CREATE TABLE purchases (
   -- Huella del pedido original: misma Idempotency-Key con otro payload se rechaza.
   request_hash    text NOT NULL,
   expires_at      timestamptz NOT NULL,
+  -- Lease de "un solo intento de crear el pago a la vez": evita que dos dispositivos (o un reintento
+  -- tras timeout) creen dos pagos en la pasarela. Solo quien lo toma consulta/crea en la pasarela.
+  payment_attempt_until timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, idempotency_key)
@@ -55,6 +58,8 @@ CREATE TABLE payments (
   purchase_id  uuid NOT NULL REFERENCES purchases(id),
   amount_cents int  NOT NULL CHECK (amount_cents >= 0),
   status       text NOT NULL CHECK (status IN ('CREATED','APPROVED','REJECTED','REFUND_PENDING','REFUNDED')),
+  -- URL de pago de la pasarela: StartPayment idempotente devuelve SIEMPRE la misma.
+  checkout_url text,
   created_at   timestamptz NOT NULL DEFAULT now(),
   updated_at   timestamptz NOT NULL DEFAULT now()
 );

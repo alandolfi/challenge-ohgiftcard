@@ -1,8 +1,17 @@
-import { PurchaseRepository, SectorRepository } from './repositories';
+import {
+  OutboxRepository,
+  PaymentInboxRepository,
+  PaymentRepository,
+  PurchaseRepository,
+  SectorRepository,
+} from './repositories';
 
 export interface TransactionalRepositories {
   sectors: SectorRepository;
   purchases: PurchaseRepository;
+  payments: PaymentRepository;
+  paymentInbox: PaymentInboxRepository;
+  outbox: OutboxRepository;
 }
 
 /**

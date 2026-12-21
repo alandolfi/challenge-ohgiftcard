@@ -1,0 +1,35 @@
+/**
+ * Ciclo de vida de un COBRO (tabla `payments`, fuente de verdad del dinero; plan §3).
+ *
+ *   CREATED ──aprobado y gana──▶ APPROVED ──no-emisión confirmada──▶ REFUND_PENDING ──▶ REFUNDED
+ *   CREATED ──rechazado──▶ REJECTED
+ *   CREATED / REJECTED ──aprobado pero no puede ganar (extra, tardío sin stock/límite, monto inválido)──▶ REFUND_PENDING
+ *
+ * Un pago extra aprobado NUNCA pasa por APPROVED: va directo a REFUND_PENDING (S23).
+ */
+export type PaymentStatus = 'CREATED' | 'APPROVED' | 'REJECTED' | 'REFUND_PENDING' | 'REFUNDED';
+
+const TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
+  CREATED: ['APPROVED', 'REJECTED', 'REFUND_PENDING'],
+  // La pasarela re-consultada manda: un pago rechazado que luego aparece aprobado se procesa.
+  REJECTED: ['APPROVED', 'REFUND_PENDING'],
+  APPROVED: ['REFUND_PENDING'],
+  REFUND_PENDING: ['REFUNDED'],
+  REFUNDED: [],
+};
+
+/** Estados desde los que se puede pasar a `to`. Se usan como `WHERE status = ANY(from)`. */
+export function sourcesOf(to: PaymentStatus): PaymentStatus[] {
+  return (Object.keys(TRANSITIONS) as PaymentStatus[]).filter((from) => TRANSITIONS[from].includes(to));
+}
+
+/** Estados que ya resolvieron el destino del dinero de un pago aprobado. */
+export const SETTLED_PAYMENT_STATUSES: readonly PaymentStatus[] = ['APPROVED', 'REFUND_PENDING', 'REFUNDED'];
+
+export interface Payment {
+  paymentId: string;
+  purchaseId: string;
+  amountCents: number;
+  status: PaymentStatus;
+  checkoutUrl: string | null;
+}

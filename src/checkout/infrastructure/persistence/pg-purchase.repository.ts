@@ -1,5 +1,5 @@
 import { NewPurchase, PurchaseRepository } from '../../application/ports/repositories';
-import { HELD_STATUSES, Purchase } from '../../domain/purchase';
+import { HELD_STATUSES, Purchase, PurchaseStatus } from '../../domain/purchase';
 import { Queryable } from './queryable';
 
 const COLUMNS = `id, user_id, event_id, sector_id, quantity, amount_cents, status, expires_at, created_at, request_hash`;
@@ -26,11 +26,11 @@ export class PgPurchaseRepository implements PurchaseRepository {
     // Si otra transacción está insertando la fila en conflicto, Postgres espera a que termine.
     const { rows } = await this.db.query(
       `INSERT INTO purchases
-         (user_id, event_id, sector_id, quantity, amount_cents, status, idempotency_key, request_hash, expires_at)
-       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $6, $7, $8)
+         (user_id, event_id, sector_id, quantity, amount_cents, status, idempotency_key, request_hash, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $6, $7, $8, $9)
        ON CONFLICT DO NOTHING
        RETURNING ${COLUMNS}`,
-      [p.userId, p.eventId, p.sectorId, p.quantity, p.amountCents, p.idempotencyKey, p.requestHash, p.expiresAt],
+      [p.userId, p.eventId, p.sectorId, p.quantity, p.amountCents, p.idempotencyKey, p.requestHash, p.expiresAt, p.createdAt],
     );
     return rows[0] ? toPurchase(rows[0]) : null;
   }
@@ -59,5 +59,65 @@ export class PgPurchaseRepository implements PurchaseRepository {
       [userId, eventId, HELD_STATUSES],
     );
     return rows[0].n;
+  }
+
+  async lockAccount(userId: string, eventId: string): Promise<void> {
+    // Lock consultivo de transacción: se libera solo con COMMIT/ROLLBACK. Una colisión de hash
+    // solo serializa de más, nunca de menos.
+    await this.db.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2))`, [userId, eventId]);
+  }
+
+  async findById(id: string): Promise<Purchase | null> {
+    const { rows } = await this.db.query(`SELECT ${COLUMNS} FROM purchases WHERE id = $1`, [id]);
+    return rows[0] ? toPurchase(rows[0]) : null;
+  }
+
+  async findByIdForUpdate(id: string): Promise<Purchase | null> {
+    // NO KEY UPDATE: no bloquea los INSERT de payments/outbox que referencian esta compra por FK.
+    const { rows } = await this.db.query(`SELECT ${COLUMNS} FROM purchases WHERE id = $1 FOR NO KEY UPDATE`, [id]);
+    return rows[0] ? toPurchase(rows[0]) : null;
+  }
+
+  async transition(id: string, from: PurchaseStatus, to: PurchaseStatus): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      `UPDATE purchases SET status = $3, updated_at = now() WHERE id = $1 AND status = $2`,
+      [id, from, to],
+    );
+    return rowCount === 1;
+  }
+
+  async claimForPayment(id: string, now: Date, leaseUntil: Date): Promise<Purchase | null> {
+    // Una sola sentencia: solo un dispositivo gana el claim. La retención total nunca supera
+    // created_at + max_hold_minutes (plan §4, S12).
+    const { rows } = await this.db.query(
+      `UPDATE purchases p
+          SET status = 'PAYMENT_PENDING',
+              expires_at = p.created_at + make_interval(mins => e.max_hold_minutes),
+              payment_attempt_until = $3,
+              updated_at = now()
+         FROM events e
+        WHERE p.id = $1 AND p.status = 'RESERVED' AND p.expires_at > $2 AND e.id = p.event_id
+        RETURNING ${COLUMNS.split(', ').map((c) => `p.${c}`).join(', ')}`,
+      [id, now, leaseUntil],
+    );
+    return rows[0] ? toPurchase(rows[0]) : null;
+  }
+
+  async acquirePaymentAttempt(id: string, now: Date, leaseUntil: Date): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      `UPDATE purchases SET payment_attempt_until = $3, updated_at = now()
+        WHERE id = $1 AND status = 'PAYMENT_PENDING' AND expires_at > $2
+          AND (payment_attempt_until IS NULL OR payment_attempt_until <= $2)`,
+      [id, now, leaseUntil],
+    );
+    return rowCount === 1;
+  }
+
+  async releasePaymentAttempt(id: string, leaseUntil: Date): Promise<void> {
+    // Solo libera el lease propio (identificado por su vencimiento).
+    await this.db.query(
+      `UPDATE purchases SET payment_attempt_until = NULL WHERE id = $1 AND payment_attempt_until = $2`,
+      [id, leaseUntil],
+    );
   }
 }

@@ -52,4 +52,35 @@ export class TestDatabase {
     const { rows } = await this.pool.query('SELECT * FROM outbox ORDER BY id');
     return rows;
   }
+
+  async payments(purchaseId?: string) {
+    const { rows } = purchaseId
+      ? await this.pool.query('SELECT * FROM payments WHERE purchase_id = $1 ORDER BY created_at, payment_id', [purchaseId])
+      : await this.pool.query('SELECT * FROM payments ORDER BY created_at, payment_id');
+    return rows;
+  }
+
+  async inbox() {
+    const { rows } = await this.pool.query('SELECT * FROM payment_inbox ORDER BY received_at');
+    return rows;
+  }
+
+  /** Simula al expirador (T5): compra vencida y stock devuelto al sector. */
+  async expirePurchase(purchaseId: string): Promise<void> {
+    await this.pool.query(
+      `WITH p AS (UPDATE purchases SET status = 'EXPIRED' WHERE id = $1 RETURNING sector_id, quantity)
+       UPDATE sectors s SET available = s.available + p.quantity FROM p WHERE s.id = p.sector_id`,
+      [purchaseId],
+    );
+  }
+
+  /** Entradas que cuentan para el límite por cuenta (RESERVED, PAYMENT_PENDING, PAID, ISSUED). */
+  async heldTickets(userId: string, eventId: string): Promise<number> {
+    const { rows } = await this.pool.query(
+      `SELECT coalesce(sum(quantity), 0)::int AS n FROM purchases
+        WHERE user_id = $1 AND event_id = $2 AND status IN ('RESERVED','PAYMENT_PENDING','PAID','ISSUED')`,
+      [userId, eventId],
+    );
+    return rows[0].n;
+  }
 }
