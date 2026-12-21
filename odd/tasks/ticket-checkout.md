@@ -31,7 +31,7 @@ Stack: TypeScript, NestJS, PostgreSQL con `pg` directo (sin ORM), tests contra P
 Orden según plan §17.
 - [x] T1 (S9) Scaffold: TS + pg + migración + harness Testcontainers — inline — commit: 2f4eb8b
 - [x] T2 (S7, S8) Esqueleto del documento de diseño y de los ADRs (títulos + decisión en una línea) — inline — commit: 42ff862
-- [ ] T3 (S1, S4, S11, S12, S21, S23) Migración v2 (editando 001) + reserva con chequeo previo, tests 1–2 (parte reserva) — inline — Risk: item 4 — commit: -
+- [x] T3 (S1, S4, S11, S12, S21, S23) Migración v2 (editando 001) + reserva con chequeo previo, tests 1–2 (parte reserva) — inline — Risk: item 4 — commit: c4b767f
 - [ ] T4 (S2, S5, S13, S21, S22, S23) StartPayment idempotente + webhook + lógica única de pago aprobado, tests 2–5 y 7 — inline — Risk: item 2 — commit: -
 - [ ] T5 (S2, S5, S12) Expirador (consulta pasarela) + reconciliador, test 6 — inline — commit: -
 - [ ] T6 (S2, S6, S14, S18, S19) Outbox + emisión + reembolso + alertas, test 8 — inline — commit: -
@@ -54,3 +54,4 @@ Orden según plan §17.
 - L14 Observaciones sobre v2 respondidas: retención "Tope total de 15 min por compra"; timeout al crear el pago "Quedar en PAYMENT_PENDING y buscar por referencia"; observaciones 3–6 "Sí, incorporalas". Plan actualizado como v2.1 (§16).
 - L15 Plan cerrado (v2.1). Commit 3972022 (docs del plan + tracking). Límite de slice: hasta acá van 2 commits (scaffold + plan); la implementación arranca un slice nuevo.
 - L16 Usuario: "dejemos una sola version del plan elimina la que no iria" → se elimina el plan v1 y `docs/plan-v2.md` pasa a `docs/plan.md` (v2.1).
+- L17 T3 verificado: npm test 3 suites / 9 tests en verde (Postgres real). Commit c4b767f. Risk: item 4 (concurrencia) cubierto por test de 50 reservas concurrentes y dos dispositivos.
