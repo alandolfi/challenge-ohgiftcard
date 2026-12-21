@@ -79,7 +79,7 @@ No configurables por entorno: TTL de reserva (10 min), retención máxima (15 mi
 
 ## Mapa del repositorio
 
-Hexagonal con un bounded context `purchase` (convenciones de carpetas y nombres estilo [coco](https://github.com/alandolfi/challenge-coco-capital)) y CQRS liviano (commands por `CommandBus`, queries por `QueryBus`):
+Hexagonal con un bounded context `purchase` y CQRS liviano (commands por `CommandBus`, queries por `QueryBus`):
 
 ```
 src/

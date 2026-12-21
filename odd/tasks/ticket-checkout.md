@@ -26,6 +26,7 @@ Stack: TypeScript, NestJS, PostgreSQL con `pg` directo (sin ORM), tests contra P
 - S22 Timeout al crear el pago (L14): "Quedar en PAYMENT_PENDING y buscar por referencia" antes de crear otro pago.
 - S23 Ajustes aceptados (L14, "Sí, incorporalas"): pago extra aprobado directo a REFUND_PENDING; `payments` fuente de verdad del dinero (reembolso completado actualiza pago y compra en una transacción); mensaje de emisión demorada en el contrato con el front; se edita `001_init.sql` en vez de crear `002`.
 - S21 Modelo v2 (L13): estado `PAYMENT_PENDING`, sin `CANCELLED`; tabla `payments` con un solo pago APPROVED por compra; `StartPayment` idempotente; `request_hash` (misma key, otro payload → 422); `payment_inbox` solo auditoría; chequeo previo de stock sin lock; ninguna transacción abierta durante llamadas externas; tests reducidos a 8 (plan §11).
+- S24 Refactor liviano estilo del proyecto de referencia (L28): "Liviano" — puertos como abstract class (sin Symbols/@Inject), excepciones compartidas + filtro global, nombres/carpetas estilo del proyecto de referencia; mantiene UnitOfWork, un solo módulo y `pg` directo ("Mantener pg directo"). Sin cambios de comportamiento: contrato HTTP (status y body) idéntico.
 
 ## Tasks
 Orden según plan §17.
@@ -36,6 +37,7 @@ Orden según plan §17.
 - [x] T5 (S2, S5, S12) Expirador (consulta pasarela) + reconciliador, test 6 — inline — commit: 01c4222
 - [x] T6 (S2, S6, S14, S18, S19) Outbox + emisión + reembolso + alertas, test 8 — inline — commit: b27d142
 - [x] T7 (S3, S7, S8, S10, S17) Completar ADRs, documento de diseño y README con supuestos y limitaciones — inline — commit: f38539d, d6aaaf3, 5e4fd1b
+- [ ] T8 (S24) Refactor liviano de estructura estilo del proyecto de referencia, sin cambio de comportamiento — worker — commit: 4e26505 (pendiente verificación)
 
 ## Log
 - L1 Usuario: "@"Challenge técnico — Software Engineer 2 Fullstack.html" empezemos a pensas esta solucion quey hacer foco en lo que tenemos que entregar."
@@ -65,3 +67,8 @@ Orden según plan §17.
 - L25 Verificación independiente de T6 (mxxs8n9j-8-nb3y) sobre b27d142: S2, S6, S14, S18, S19 met; npm test 59/59; 13 probes en verde (bucle completo de 6 h, lease vencido a mitad de emisión con 8 workers, reembolso con lease vencido, stress 30 compras x 10 workers, huérfano con 6 webhooks concurrentes). Advisories → limitaciones en T7: A1 medium (llamada al emisor que supera el lease puede emitir y reembolsar: contrato timeout < OUTBOX_LEASE_SECONDS), A2 low (sin jitter en el tope), A3 low (error de una tx aborta el batch).
 - L26 T7 (parte) entregado por worker (mxxs8n9j-9-keug): docs/diseno.md (~1.6k palabras de prosa), README.md, test de regresión determinístico del peor caso de T5 (mutaciones M1/M3 lo hacen fallar). npm test 10 suites / 60 tests. Parent sumó limitaciones A1–A3 de T6. Commit d6aaaf3. Gap detectado: GET /purchases/:id y GetPurchaseStatus (S17) no existían → delegado a worker (mxxse7qh-a-l1z7). Se borró la carpeta vacía application/use-cases.
 - L27 GetPurchaseStatus (S17) entregado por worker (mxxse7qh-a-l1z7): GET /purchases/:id vía QueryBus, puerto de lectura propio, filtro de dueño en la query (404 sin filtrar existencia), pago mostrado = ganador si existe, si no el más reciente. npm test 11 suites / 66 tests (confirmado por el parent). Commit 5e4fd1b. Feature completa en la rama feat/ticket-checkout; push/PR quedan a decisión del usuario.
+- L28 Usuario: "hay algo el scafolding quedo muy complejo yo construi un proyecto con nest usando hexagonal y CQRS, podemos basarnos en eso y ver que contra tenes [repositorio de referencia del usuario, omitido]". Análisis: adoptar puertos abstract class, excepciones compartidas, convención de carpetas; NO copiar validar-fuera-de-tx + repo.save (reintroduce sobreventa). Elecciones: alcance "Liviano"; persistencia "Mantener pg directo" → S24, T8.
+- L29 Usuario: "no podemos dejarlo sin agrupar dentro de http?" → sin subcarpeta infrastructure/http/: controllers y helpers HTTP sueltos en infrastructure/, DTOs en infrastructure/dto/ (estilo del proyecto de referencia). Enviado al worker de T8.
+- L30 Usuario: "si" → Clock y AlertNotifier (+ LogAlertNotifier, InMemoryAlertNotifier) a src/shared/; jobs y fakes de pasarela/QR quedan en purchase; regla: shared nunca importa de purchase. Enviado al worker de T8.
+- L31 T8 entregado por worker (mxxt7r6r-b-dcce): tsc, build y npm test 11/66 antes y después (confirmado por el parent); 11 respuestas de error comparadas con la base sin diferencias; shared no importa de purchase. Desvíos: filtro captura solo Exception (Nest intacto), NODE_PATH=dist en npm start, clases renombradas (PurchaseModule, PurchaseController…). Commit 4e26505. Risk: item 3 → verificación independiente.
+- L32 Usuario pidió quitar de los .md y del código toda mención o enlace al repositorio de referencia → se quitaron las menciones y el enlace en README.md y en este documento (las citas de L28 quedan redactadas).
