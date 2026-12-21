@@ -14,16 +14,28 @@ Stack: TypeScript, NestJS, PostgreSQL con `pg` directo (sin ORM), tests contra P
 - S9 Entregable: "Implementación del núcleo: la reserva de stock y la confirmación del pago (webhook incluido), con tests de los casos de falla o abuso que consideres más riesgosos. No hace falta frontend ni infraestructura real; podés simular la pasarela y el servicio de emisión."
 - S10 "Si asumís algo que el enunciado no dice, escribilo."
 - S11 Contexto: "Las entradas de esos eventos se revenden más caras, así que hay incentivo para automatizar compras y para conseguir entradas sin pagarlas. Para comprar hace falta una cuenta en la plataforma."
+- S12 Decisión TTL de reserva: 10 minutos (L8: "okey podemos subir a 10min el tiempo de servea?"), configurable "Por evento (columna en events, default 10)" (L12). v2.1 (L14): "Tope total de 15 min por compra": iniciar el pago extiende expires_at como máximo hasta created_at + 15 min (`max_hold_minutes`, por evento); gracia de 5 min solo si la pasarela no responde al expirar (plan-v2 §4, §5, §14).
+- S13 Decisión pago tardío: "Re-reservar si hay stock; si no, reembolsar". v2 (L13): "Re-reservar si hay stock y límite; si no, reembolsar" (plan-v2 §4).
+- S14 Decisión falla de emisión (v2, L13, reemplaza N=5): "Reintentar hasta 6 h; reembolso solo con no-emisión confirmada; si es ambiguo, revisión manual" (plan-v2 §6, §14). 4xx no transitorio → FAILED + alerta crítica, compra queda PAID.
+- S15 Decisión límite: "4 (configurable por evento)" entradas por cuenta por evento.
+- S16 Plan vigente: `docs/plan-v2.md` (L13) es la fuente de verdad y reemplaza lo siguiente donde difiera. Plan original (L7): flujo POST /purchases → POST /purchases/:id/payment → webhook (firma + re-consulta + validación de monto) → outbox → emisión; jobs expirador, reconciliador y worker de outbox; tests de los 11 escenarios de falla/abuso; ADRs: pg sin ORM, hexagonal con puertos atómicos, control de stock, confirmación de pago, emisión con outbox.
+- S17 Decisión CQRS (L9): "CQRS liviano con @nestjs/cqrs": commands (pasan por dominio + UnitOfWork) y queries (SELECT directo a DTO) separados, misma Postgres, despachados con CommandBus/QueryBus. El estado de la compra se lee de la base principal (read-your-writes); disponibilidad del catálogo puede ir a réplica/caché (documentado). CQRS completo queda como evolución en el diseño. Se registra como ADR.
+- S18 Reintentos (L10, ajustado v2 L13): backoff exponencial con jitter ±20% vía outbox.next_attempt_at (sin sleep), tope de 5 min entre intentos, durante hasta 6 h; 5xx/timeout/408/429 transitorios; al agotar, ver S14. Reembolsos reintentan indefinidamente con alerta. Circuit breaker solo documentado.
+- S19 Alertas (L11): puerto AlertNotifier (adaptador log JSON + fake en tests). Alertas v2 (L13): REFUND_RETRYING (crítica), ISSUANCE_NEEDS_REVIEW (crítica), ISSUANCE_REFUNDED (warning), PAYMENT_MISMATCH (crítica), WEBHOOK_INVALID_SIGNATURE (warning). Documentado: monitor de invariante por pago (plan-v2 §10).
+- S20 Value objects (v2, L13): solo `Money` y `TicketQuantity`; `Idempotency-Key` (largo/charset) e IDs se validan en el DTO (class-validator + ValidationPipe).
+- S22 Timeout al crear el pago (L14): "Quedar en PAYMENT_PENDING y buscar por referencia" antes de crear otro pago.
+- S23 Ajustes aceptados (L14, "Sí, incorporalas"): pago extra aprobado directo a REFUND_PENDING; `payments` fuente de verdad del dinero (reembolso completado actualiza pago y compra en una transacción); mensaje de emisión demorada en el contrato con el front; se edita `001_init.sql` en vez de crear `002`.
+- S21 Modelo v2 (L13): estado `PAYMENT_PENDING`, sin `CANCELLED`; tabla `payments` con un solo pago APPROVED por compra; `StartPayment` idempotente; `request_hash` (misma key, otro payload → 422); `payment_inbox` solo auditoría; chequeo previo de stock sin lock; ninguna transacción abierta durante llamadas externas; tests reducidos a 8 (plan-v2 §11).
 
 ## Tasks
-- [ ] T1 (S9) Scaffold NestJS + pg + migraciones SQL + harness Testcontainers — inline — commit: -
-- [ ] T2 (S1, S4, S11) Reserva: decremento atómico, 1 reserva activa por usuario/evento, idempotency key, límite por cuenta + tests concurrencia — inline — Risk: item 4 — commit: -
-- [ ] T3 (S1) Expiración de reservas libera stock (transición condicional) + tests — inline — commit: -
-- [ ] T4 (S2, S5, S11) Webhook: firma, re-consulta a pasarela, inbox idempotente, validación de monto, pago tardío (re-reserva o reembolso) + tests — inline — Risk: item 2 — commit: -
-- [ ] T5 (S2, S5) Reconciliador por referencia para webhooks que no llegan + tests — inline — commit: -
-- [ ] T6 (S2, S6) Outbox + worker de emisión con reintentos/idempotencia, reembolso ante falla definitiva + tests — inline — commit: -
-- [ ] T7 (S8) ADRs (≥3) en docs/adr — inline — commit: -
-- [ ] T8 (S3, S7, S10) docs/diseno.md + README con supuestos — inline — commit: -
+Orden según plan-v2 §17.
+- [x] T1 (S9) Scaffold: TS + pg + migración + harness Testcontainers — inline — commit: 2f4eb8b
+- [ ] T2 (S7, S8) Esqueleto del documento de diseño y de los ADRs (títulos + decisión en una línea) — inline — commit: -
+- [ ] T3 (S1, S4, S11, S12, S21, S23) Migración v2 (editando 001) + reserva con chequeo previo, tests 1–2 (parte reserva) — inline — Risk: item 4 — commit: -
+- [ ] T4 (S2, S5, S13, S21, S22, S23) StartPayment idempotente + webhook + lógica única de pago aprobado, tests 2–5 y 7 — inline — Risk: item 2 — commit: -
+- [ ] T5 (S2, S5, S12) Expirador (consulta pasarela) + reconciliador, test 6 — inline — commit: -
+- [ ] T6 (S2, S6, S14, S18, S19) Outbox + emisión + reembolso + alertas, test 8 — inline — commit: -
+- [ ] T7 (S3, S7, S8, S10, S17) Completar ADRs, documento de diseño y README con supuestos y limitaciones — inline — commit: -
 
 ## Log
 - L1 Usuario: "@"Challenge técnico — Software Engineer 2 Fullstack.html" empezemos a pensas esta solucion quey hacer foco en lo que tenemos que entregar."
@@ -31,3 +43,12 @@ Stack: TypeScript, NestJS, PostgreSQL con `pg` directo (sin ORM), tests contra P
 - L3 Usuario: "vamos con pg" (SQL directo con `pg`, sin ORM; registrar como ADR).
 - L4 Engram no disponible en esta sesión: sin mirror `odd/ticket-checkout/tasks`.
 - L5 Usuario: "otra cosa que quiero ver es el tema de la estructura de la api, podemos armar un arquitectura hexagonal". Decisión: un bounded context `checkout` con domain/application(ports, use-cases)/infrastructure(http, persistence, fakes); puertos expresan operaciones atómicas (tryReserve, transition) para no reintroducir leer-calcular-guardar; UnitOfWork para transacciones multi-tabla. Se registra como ADR en T7.
+- L6 Usuario: "esperenis a teminar de armar el plan antes de avanzar con la implementacion". Implementación pausada en T2 (dominio y puertos escritos, sin commit) hasta cerrar el plan.
+- L7 Plan presentado (flujo, estados, jobs, 11 escenarios de test, 5 ADRs, supuestos). Respuestas del usuario: TTL "5 minutos"; pago tardío "Re-reservar si hay stock; si no, reembolsar"; falla emisión "Reintentar N veces y después reembolsar"; límite "4 (configurable por evento)".
+- L8 Usuario: "okey podemos subir a 10min el tiempo de servea?" → S12 pasa a 10 minutos.
+- L9 Usuario: "okey, a nivel implementacion podemos implementar CQRS para separar la lecturas de la escritura". Elección: "CQRS liviano con @nestjs/cqrs" → S17.
+- L10 Usuario sobre backoff: "si estamos bien" → S18.
+- L11 Usuario: "el tema de la alerta que vamos a configurar para la misma?" → propuesta aceptada ("okey") → S19.
+- L12 Usuario: "okey para el tema de los inputs que tenemos tendriamos que implementar value-object?" → elecciones: "Money, TicketQuantity e IdempotencyKey" (S20); TTL "Por evento (columna en events, default 10)" (S12).
+- L13 Usuario: "actualize el plan dejando una v2" → `docs/plan-v2.md` pasa a ser el plan vigente; se reescriben S12, S13, S14, S16, S18, S19, S20, se agrega S21 y se reordenan las tareas según plan-v2 §17. El código de dominio/puertos sin commit (con CANCELLED e IdempotencyKey) queda desactualizado y se adapta en T3.
+- L14 Observaciones sobre v2 respondidas: retención "Tope total de 15 min por compra"; timeout al crear el pago "Quedar en PAYMENT_PENDING y buscar por referencia"; observaciones 3–6 "Sí, incorporalas". Plan-v2 actualizado como v2.1 (§16).
