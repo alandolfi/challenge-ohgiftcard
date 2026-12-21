@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Challenge técnico — Software Engineer Fullstack</title>
+<style>
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2328;
+    line-height: 1.6;
+    max-width: 820px;
+    margin: 40px auto;
+    padding: 0 24px;
+  }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin-bottom: 1.5rem; }
+  h2 { font-size: 1.15rem; margin-top: 2rem; margin-bottom: 0.5rem; }
+  p { margin: 0.6rem 0; }
+  ul, ol { padding-left: 1.4rem; margin: 0.4rem 0 1rem; }
+  li { margin: 0.35rem 0; }
+  .nota {
+    margin-top: 2rem;
+    padding: 14px 18px;
+    background: #f6f8fa;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+  }
+</style>
+</head>
+<body>
+
+<h1>Challenge técnico — Software Engineer Fullstack</h1>
+
+<h2>Contexto</h2>
+<p>Una plataforma vende entradas para eventos (recitales, teatro, deportes). Cada evento tiene un stock limitado de entradas por sector. Cuando se abre la venta de un evento popular, miles de personas intentan comprar en los mismos minutos. Las entradas de esos eventos se revenden más caras, así que hay incentivo para automatizar compras y para conseguir entradas sin pagarlas. Para comprar hace falta una cuenta en la plataforma.</p>
+
+<h2>Objetivo</h2>
+<p>Diseñar e implementar el flujo de compra: elegir entradas, reservarlas mientras la persona paga y emitirlas cuando el pago se confirma.</p>
+
+<h2>Lo que ya existe</h2>
+<ul>
+  <li>Un servicio de eventos, propio de la plataforma, con el catálogo y el stock por sector en PostgreSQL. Podés cambiar su modelo de datos.</li>
+  <li>Una pasarela de pagos externa. Permite crear un pago con un monto y una referencia propia, consultar un pago por id o por esa referencia, y devolverlo. Confirma el pago por webhook a un endpoint público de la plataforma y, al terminar el pago, redirige a la persona de vuelta al sitio. El webhook puede llegar tarde, duplicado o no llegar nunca.</li>
+  <li>Un servicio de emisión de entradas (QR) de otro equipo, con su propia base de datos y una API REST que a veces responde lento o con errores.</li>
+</ul>
+
+<h2>Restricciones</h2>
+<ul>
+  <li>Nunca se venden más entradas que el stock de un sector.</li>
+  <li>Nunca se cobra a alguien sin que termine con sus entradas emitidas o con la devolución del dinero.</li>
+  <li>Al abrir la venta de un evento popular, el tráfico se multiplica por 50 durante 15 minutos.</li>
+  <li>Una misma persona puede intentar comprar desde dos dispositivos a la vez.</li>
+</ul>
+
+<h2>Qué entregar</h2>
+<ol>
+  <li><strong>Documento de diseño</strong> (2–3 páginas): flujo, estados de la compra, manejo de fallas, riesgos de seguridad y abuso, y cómo escala.</li>
+  <li><strong>Registro de decisiones</strong>: al menos 3 decisiones, cada una con las alternativas consideradas, la elegida y por qué descartaste las otras.</li>
+  <li><strong>Implementación del núcleo</strong>: la reserva de stock y la confirmación del pago (webhook incluido), con tests de los casos de falla o abuso que consideres más riesgosos. No hace falta frontend ni infraestructura real; podés simular la pasarela y el servicio de emisión.</li>
+</ol>
+
+<div class="nota">
+  <p><strong>Tiempo sugerido:</strong> hasta 4 horas. Preferimos una solución acotada y bien razonada a una completa y sin justificar. Si asumís algo que el enunciado no dice, escribilo.</p>
+  <p>Después de la entrega coordinamos una reunión de 60 minutos para que nos cuentes tu solución y la discutamos juntos.</p>
+</div>
+
+</body>
+</html>
