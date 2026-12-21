@@ -164,6 +164,7 @@ Un pago **rechazado** marca la fila `REJECTED` y **no cambia la compra**: la per
 
 ```
 RESERVED ──inicia pago────────────────▶ PAYMENT_PENDING
+RESERVED ──pago aprobado (sin claim previo)──▶ PAID
 RESERVED ──TTL vencido────────────────▶ EXPIRED              (libera stock)
 PAYMENT_PENDING ──pago aprobado───────▶ PAID ──emisión OK──▶ ISSUED
 PAYMENT_PENDING ──ventana vencida +
@@ -173,6 +174,7 @@ PAID     ──no-emisión confirmada──────▶ REFUND_PENDING       
 REFUND_PENDING ──reembolso OK─────────▶ REFUNDED
 ```
 
+- **Reembolsos que no cambian la compra:** en pago tardío sin stock o sin límite, monto/referencia inválidos o pago extra, solo el **pago** pasa a `REFUND_PENDING`; la compra conserva su estado (`EXPIRED`, `PAYMENT_PENDING`, `PAID`…). La compra pasa a `REFUND_PENDING` únicamente cuando se reembolsa el pago ganador por no-emisión confirmada.
 - No existe `CANCELLED`: un rechazo no cancela, y la cancelación explícita queda fuera de alcance.
 - **Expirador:** `RESERVED` vencida → `EXPIRED` directo. `PAYMENT_PENDING` vencida → **consulta la pasarela antes de liberar stock**: aprobado → aplica el pago; pendiente/rechazado/vencido → `EXPIRED`. **Si la pasarela no responde**, reintenta la consulta durante una gracia acotada (5 min, configurable) y después expira igual: el stock nunca queda retenido por una caída de la pasarela, y un pago que aparezca luego cae en la política de pago tardío.
 - El dominio define las transiciones válidas; cada una se aplica con `UPDATE ... WHERE status = <from>`, así webhook, reconciliador, expirador y worker corren en paralelo sin aplicar dos veces el mismo cambio.
@@ -185,7 +187,7 @@ REFUND_PENDING ──reembolso OK─────────▶ REFUNDED
 |---|---|
 | Webhook duplicado / concurrente | Transición condicional + `outbox.dedupe_key` → una transición, una emisión |
 | Webhook falso | Firma HMAC + re-consulta a la pasarela |
-| Webhook nunca llega | **Reconciliador**: consulta la pasarela por referencia, **solo para compras con pago iniciado** (`PAYMENT_PENDING` y `EXPIRED` recientes con pagos) |
+| Webhook nunca llega | **Reconciliador**: consulta la pasarela por referencia, **solo para compras con pago iniciado** (`PAYMENT_PENDING` y `EXPIRED` de las últimas 24 h con pagos; ventana configurable) |
 | Pago aprobado justo al vencer la ventana | El expirador consulta la pasarela antes de liberar stock |
 | Pasarela caída o timeout al crear el pago | Un timeout no prueba que el pago no exista: la compra **queda en `PAYMENT_PENDING`** sin pago registrado. El reintento de `StartPayment` y el expirador buscan primero por referencia; nunca se crea un segundo pago sin esa consulta. Si no se pudo crear, expira por el tope normal |
 | Pasarela caída por horas | Ninguna retención supera el tope por compra + gracia (~20 min). Documentado: circuit breaker en `StartPayment` y pausa de venta por evento (decisión operativa) para evitar que el stock rote entre reservas que no pueden pagarse |
@@ -353,8 +355,8 @@ Si sobra tiempo: mismo `Idempotency-Key` repetido; superar el límite por cuenta
 | Tarea | Contenido | Estado |
 |---|---|---|
 | T1 | Scaffold: TS + pg + migración + harness Testcontainers | ✅ hecho |
-| T2 | Esqueleto del documento de diseño y de los ADRs (títulos + decisión en una línea) | pendiente |
-| T3 | Migración v2 editando `001_init.sql` (`payments`, `PAYMENT_PENDING`, `max_hold_minutes`) + reserva con chequeo previo, tests 1–2 (parte reserva) | pendiente |
+| T2 | Esqueleto del documento de diseño y de los ADRs (títulos + decisión en una línea) | ✅ hecho |
+| T3 | Migración v2 editando `001_init.sql` (`payments`, `PAYMENT_PENDING`, `max_hold_minutes`) + reserva con chequeo previo, tests 1–2 (parte reserva) | ✅ hecho |
 | T4 | StartPayment idempotente + webhook + lógica única de pago aprobado, tests 2–5 y 7 | pendiente |
 | T5 | Expirador (consulta pasarela) + reconciliador, test 6 | pendiente |
 | T6 | Outbox + emisión + reembolso + alertas, test 8 | pendiente |

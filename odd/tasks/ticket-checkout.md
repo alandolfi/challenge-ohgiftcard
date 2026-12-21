@@ -55,3 +55,4 @@ Orden según plan §17.
 - L15 Plan cerrado (v2.1). Commit 3972022 (docs del plan + tracking). Límite de slice: hasta acá van 2 commits (scaffold + plan); la implementación arranca un slice nuevo.
 - L16 Usuario: "dejemos una sola version del plan elimina la que no iria" → se elimina el plan v1 y `docs/plan-v2.md` pasa a `docs/plan.md` (v2.1).
 - L17 T3 verificado: npm test 3 suites / 9 tests en verde (Postgres real). Commit c4b767f. Risk: item 4 (concurrencia) cubierto por test de 50 reservas concurrentes y dos dispositivos.
+- L18 ADRs 0001–0006 completados por worker (mxxlh1ax-2-8ssu). Plan §5 aclarado: RESERVED→PAID, reembolsos que no cambian la compra; §6 ventana del reconciliador 24 h; §17 estados al día.
