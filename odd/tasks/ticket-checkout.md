@@ -37,7 +37,7 @@ Orden según plan §17.
 - [x] T5 (S2, S5, S12) Expirador (consulta pasarela) + reconciliador, test 6 — inline — commit: 01c4222
 - [x] T6 (S2, S6, S14, S18, S19) Outbox + emisión + reembolso + alertas, test 8 — inline — commit: b27d142
 - [x] T7 (S3, S7, S8, S10, S17) Completar ADRs, documento de diseño y README con supuestos y limitaciones — inline — commit: f38539d, d6aaaf3, 5e4fd1b
-- [ ] T8 (S24) Refactor liviano de estructura estilo del proyecto de referencia, sin cambio de comportamiento — worker — commit: 4e26505 (pendiente verificación)
+- [x] T8 (S24) Refactor liviano de estructura estilo del proyecto de referencia, sin cambio de comportamiento — worker — commit: d5b85bd
 
 ## Log
 - L1 Usuario: "@"Challenge técnico — Software Engineer 2 Fullstack.html" empezemos a pensas esta solucion quey hacer foco en lo que tenemos que entregar."
@@ -70,5 +70,7 @@ Orden según plan §17.
 - L28 Usuario: "hay algo el scafolding quedo muy complejo yo construi un proyecto con nest usando hexagonal y CQRS, podemos basarnos en eso y ver que contra tenes [repositorio de referencia del usuario, omitido]". Análisis: adoptar puertos abstract class, excepciones compartidas, convención de carpetas; NO copiar validar-fuera-de-tx + repo.save (reintroduce sobreventa). Elecciones: alcance "Liviano"; persistencia "Mantener pg directo" → S24, T8.
 - L29 Usuario: "no podemos dejarlo sin agrupar dentro de http?" → sin subcarpeta infrastructure/http/: controllers y helpers HTTP sueltos en infrastructure/, DTOs en infrastructure/dto/ (estilo del proyecto de referencia). Enviado al worker de T8.
 - L30 Usuario: "si" → Clock y AlertNotifier (+ LogAlertNotifier, InMemoryAlertNotifier) a src/shared/; jobs y fakes de pasarela/QR quedan en purchase; regla: shared nunca importa de purchase. Enviado al worker de T8.
-- L31 T8 entregado por worker (mxxt7r6r-b-dcce): tsc, build y npm test 11/66 antes y después (confirmado por el parent); 11 respuestas de error comparadas con la base sin diferencias; shared no importa de purchase. Desvíos: filtro captura solo Exception (Nest intacto), NODE_PATH=dist en npm start, clases renombradas (PurchaseModule, PurchaseController…). Commit 4e26505. Risk: item 3 → verificación independiente.
+- L31 T8 entregado por worker (mxxt7r6r-b-dcce): tsc, build y npm test 11/66 antes y después (confirmado por el parent); 11 respuestas de error comparadas con la base sin diferencias; shared no importa de purchase. Desvíos: filtro captura solo Exception (Nest intacto), NODE_PATH=dist en npm start, clases renombradas (PurchaseModule, PurchaseController…). Commit 4e26505 (reescrito como d5b85bd). Risk: item 3 → verificación independiente.
 - L32 Usuario pidió quitar de los .md y del código toda mención o enlace al repositorio de referencia → se quitaron las menciones y el enlace en README.md y en este documento (las citas de L28 quedan redactadas).
+- L33 Usuario autorizó reescribir el mensaje del commit 4e26505 (ahora d5b85bd) (quitar la mención al proyecto de referencia) una vez que termine la verificación de T8.
+- L34 Verificación independiente de T8 (mxxtnrku-c-ltlp) sobre 4e26505 vs c760914: S24 met; tsc, build, npm test 11/66; diff de src solo mecánico (SQL, lógica, transacciones y orden de locks intactos); 44 requests HTTP comparados contra la versión anterior: IDÉNTICOS; app compilada arranca. Advisories low: ruta default de migrate() desde dist, npm start no portable a Windows. Mensaje del commit reescrito (sin mención al proyecto de referencia): 4e26505 → d5b85bd, efd0519 → 714997f; árbol idéntico.
