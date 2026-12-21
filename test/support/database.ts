@@ -1,6 +1,6 @@
 import { PostgreSqlContainer, StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Pool } from 'pg';
-import { createPool, migrate } from '../../src/shared/db/database';
+import { createPool, migrate } from 'src/shared/infrastructure/persistence/database';
 
 /** Postgres real por archivo de test: la atomicidad se prueba contra el motor de verdad. */
 export class TestDatabase {

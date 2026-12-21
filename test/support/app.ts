@@ -1,16 +1,17 @@
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { Test } from '@nestjs/testing';
-import { CheckoutModule } from '../../src/checkout/checkout.module';
-import { ALERT_NOTIFIER } from '../../src/checkout/application/ports/alert-notifier';
-import { CLOCK, Clock } from '../../src/checkout/application/ports/clock';
-import { PAYMENT_GATEWAY } from '../../src/checkout/application/ports/payment-gateway';
-import { TICKET_ISSUER } from '../../src/checkout/application/ports/ticket-issuer';
-import { InMemoryAlertNotifier } from '../../src/checkout/infrastructure/fakes/in-memory-alert-notifier';
-import { InMemoryPaymentGateway } from '../../src/checkout/infrastructure/fakes/in-memory-payment-gateway';
-import { InMemoryTicketIssuer } from '../../src/checkout/infrastructure/fakes/in-memory-ticket-issuer';
-import { PAYMENT_WEBHOOK_SECRET, signWebhookBody } from '../../src/checkout/infrastructure/http/webhook-signature';
-import { PG_POOL } from '../../src/shared/db/database.module';
-import { configureApp } from '../../src/app.setup';
+import { Pool } from 'pg';
+import { configureApp } from 'src/app.setup';
+import { AlertNotifier } from 'src/shared/domain/AlertNotifier';
+import { Clock } from 'src/shared/domain/Clock';
+import { PaymentGateway } from 'src/purchase/domain/PaymentGateway';
+import { TicketIssuer } from 'src/purchase/domain/TicketIssuer';
+import { InMemoryAlertNotifier } from 'src/shared/infrastructure/alerts/InMemoryAlertNotifier';
+import { InMemoryPaymentGateway } from 'src/purchase/infrastructure/fakes/InMemoryPaymentGateway';
+import { InMemoryTicketIssuer } from 'src/purchase/infrastructure/fakes/InMemoryTicketIssuer';
+import { PaymentWebhookConfig } from 'src/purchase/infrastructure/PaymentWebhookConfig';
+import { PurchaseModule } from 'src/purchase/infrastructure/purchase.module';
+import { signWebhookBody } from 'src/purchase/infrastructure/webhook-signature';
 import { TestDatabase } from './database';
 
 /** Reloj controlable: los tests mueven el tiempo sin esperar. */
@@ -35,19 +36,19 @@ export async function createTestApp(db: TestDatabase) {
   const gateway = new InMemoryPaymentGateway();
   const alerts = new InMemoryAlertNotifier();
   const issuer = new InMemoryTicketIssuer();
-  const moduleRef = await Test.createTestingModule({ imports: [CheckoutModule] })
-    .overrideProvider(PG_POOL)
+  const moduleRef = await Test.createTestingModule({ imports: [PurchaseModule] })
+    .overrideProvider(Pool)
     .useValue(db.pool)
-    .overrideProvider(CLOCK)
+    .overrideProvider(Clock)
     .useValue(clock)
-    .overrideProvider(PAYMENT_GATEWAY)
+    .overrideProvider(PaymentGateway)
     .useValue(gateway)
-    .overrideProvider(ALERT_NOTIFIER)
+    .overrideProvider(AlertNotifier)
     .useValue(alerts)
-    .overrideProvider(TICKET_ISSUER)
+    .overrideProvider(TicketIssuer)
     .useValue(issuer)
-    .overrideProvider(PAYMENT_WEBHOOK_SECRET)
-    .useValue(TEST_WEBHOOK_SECRET)
+    .overrideProvider(PaymentWebhookConfig)
+    .useValue(new PaymentWebhookConfig(TEST_WEBHOOK_SECRET))
     .compile();
   const app = configureApp(moduleRef.createNestApplication({ rawBody: true }));
   await app.init();

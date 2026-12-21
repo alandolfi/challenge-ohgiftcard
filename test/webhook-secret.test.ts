@@ -1,4 +1,4 @@
-import { DEV_WEBHOOK_SECRET, webhookSecretFromEnv } from '../src/checkout/infrastructure/http/webhook-signature';
+import { DEV_WEBHOOK_SECRET, webhookSecretFromEnv } from 'src/purchase/infrastructure/PaymentWebhookConfig';
 
 describe('PAYMENT_WEBHOOK_SECRET', () => {
   it('uses the configured secret', () => {

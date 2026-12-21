@@ -5,7 +5,7 @@
   "description": "Núcleo del flujo de compra de entradas: reserva de stock, confirmación de pago y emisión.",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "start": "node dist/main.js",
+    "start": "NODE_PATH=dist node dist/src/main.js",
     "test": "jest --runInBand",
     "typecheck": "tsc --noEmit"
   },
@@ -15,6 +15,9 @@
     "roots": [
       "<rootDir>/test"
     ],
+    "moduleNameMapper": {
+      "^src/(.*)$": "<rootDir>/src/$1"
+    },
     "testTimeout": 60000
   },
   "dependencies": {

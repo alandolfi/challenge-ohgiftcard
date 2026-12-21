@@ -16,7 +16,7 @@ Las restricciones 1 ("Nunca se venden más entradas que el stock de un sector") 
 
 ## Decisión
 
-Alternativa 1, combinada con **hexagonal con puertos atómicos**: los puertos exponen operaciones atómicas (`SectorRepository.tryReserve`, `PurchaseRepository.transition(id, from, to)`), **nunca** leer → modificar → guardar; `UnitOfWork.run(fn)` agrupa operaciones multi-tabla. Así el SQL explícito queda en los adaptadores y el dominio no puede expresar la operación insegura.
+Alternativa 1, combinada con **hexagonal con puertos atómicos**: los puertos exponen operaciones atómicas (`SectorRepository.tryReserve`, `PurchaseRepository.transition(id, from, to)`), **nunca** leer → modificar → guardar; `UnitOfWork.run(fn)` agrupa operaciones multi-tabla. Así el SQL explícito queda en los adaptadores y el dominio no puede expresar la operación insegura. Mecánica: cada puerto es una clase abstracta en `src/purchase/domain/` (p. ej. `export abstract class SectorRepository`), usada directamente como token de inyección de Nest; los adaptadores `Pg*` de `src/purchase/infrastructure/persistence/` la implementan y `purchase.module.ts` los conecta (`{ provide: UnitOfWork, useClass: PgUnitOfWork }`). El pool se inyecta por la clase `Pool` de `pg`.
 
 ## Por qué se descartaron las otras
 

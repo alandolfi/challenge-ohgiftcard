@@ -1,6 +1,6 @@
 import { CommandBus } from '@nestjs/cqrs';
-import { ReserveTicketsCommand } from '../src/checkout/application/commands/reserve-tickets/reserve-tickets.command';
-import { StartPaymentCommand } from '../src/checkout/application/commands/start-payment/start-payment.command';
+import { ReserveTicketsCommand } from 'src/purchase/application/reserve-tickets/ReserveTicketsCommand';
+import { StartPaymentCommand } from 'src/purchase/application/start-payment/StartPaymentCommand';
 import { createTestApp } from './support/app';
 import { TestDatabase } from './support/database';
 

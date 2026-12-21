@@ -1,11 +1,11 @@
-import { HandlePaymentWebhookCommand } from '../src/checkout/application/commands/handle-payment-webhook/handle-payment-webhook.command';
-import { ProcessOutboxCommand, ProcessOutboxResult } from '../src/checkout/application/commands/process-outbox/process-outbox.command';
-import { ReserveTicketsCommand } from '../src/checkout/application/commands/reserve-tickets/reserve-tickets.command';
-import { StartPaymentCommand } from '../src/checkout/application/commands/start-payment/start-payment.command';
+import { HandlePaymentWebhookCommand } from 'src/purchase/application/handle-payment-webhook/HandlePaymentWebhookCommand';
+import { ProcessOutboxCommand, ProcessOutboxResult } from 'src/purchase/application/process-outbox/ProcessOutboxCommand';
+import { ReserveTicketsCommand } from 'src/purchase/application/reserve-tickets/ReserveTicketsCommand';
+import { StartPaymentCommand } from 'src/purchase/application/start-payment/StartPaymentCommand';
 import { createTestApp } from './support/app';
 import { TestDatabase } from './support/database';
 
-/** Defaults de CheckoutJobsConfig (plan §6, S18). */
+/** Defaults de PurchaseJobsConfig (plan §6, S18). */
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 const DEADLINE_MS = 6 * 3_600_000;

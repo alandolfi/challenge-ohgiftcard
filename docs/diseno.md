@@ -36,12 +36,12 @@ sequenceDiagram
 
 1. **Reserva** (`ReserveTickets`): la `Idempotency-Key` repetida devuelve la misma compra (otro payload → 422). Si `available < n` responde sold-out sin abrir transacción. En la transacción: lock por cuenta+evento, `INSERT … ON CONFLICT DO NOTHING`, validación del límite por cuenta y, **al final**, el descuento de stock. TTL 10 min (por evento).
 2. **Inicio de pago** (`StartPayment`, idempotente): el claim `RESERVED → PAYMENT_PENDING` extiende `expires_at` hasta como máximo `created_at + 15 min` ([ADR 0003](adr/0003-pago-tardio-y-retencion.md)). Un lease (`payment_attempt_until`, 30 s) asegura un solo intento de creación a la vez; el otro dispositivo recibe el mismo pago o `409 PAYMENT_IN_PROGRESS`. Si la creación hizo timeout, el reintento **busca por referencia antes de crear**.
-3. **Confirmación**: webhook, reconciliador y expirador comparten una única función (`apply-payment-result.ts`) que bloquea la fila de la compra y decide: `PAID`, pago tardío (re-reserva o reembolso), pago extra o monto inválido (reembolso).
+3. **Confirmación**: webhook, reconciliador y expirador comparten una única función (`application/shared/ApplyPaymentResult.ts`) que bloquea la fila de la compra y decide: `PAID`, pago tardío (re-reserva o reembolso), pago extra o monto inválido (reembolso).
 4. **Emisión**: worker de outbox con reintentos y backoff; `PAID → ISSUED`.
 
 ## 3. Estados
 
-**Compra** (`purchases.status`, transiciones en `domain/purchase.ts`):
+**Compra** (`purchases.status`, transiciones en `src/purchase/domain/Purchase.ts`):
 
 ```
 RESERVED ──StartPayment──▶ PAYMENT_PENDING ──pago aprobado──▶ PAID ──emisión OK──▶ ISSUED
@@ -52,7 +52,7 @@ PAID ──plazo de emisión agotado + no-emisión confirmada────▶ REF
 REFUND_PENDING ──reembolso del pago ganador OK─────────────▶ REFUNDED
 ```
 
-**Pago** (`payments.status`, fuente de verdad del dinero, `domain/payment.ts`):
+**Pago** (`payments.status`, fuente de verdad del dinero, `src/purchase/domain/Payment.ts`):
 
 ```
 CREATED ──aprobado y gana──▶ APPROVED ──no-emisión confirmada──▶ REFUND_PENDING ──▶ REFUNDED

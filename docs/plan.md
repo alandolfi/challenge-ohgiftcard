@@ -66,20 +66,19 @@ Estado de la compra se lee de la **base principal** (read-your-writes). CQRS com
 
 ### Estructura
 ```
-src/checkout/
-  domain/            purchase.ts (estados + transiciones), errors.ts,
-                     value-objects/ (Money, TicketQuantity)
-  application/
-    ports/           repositorios atómicos, UnitOfWork, PaymentGateway, TicketIssuer, Clock, AlertNotifier
-    commands/        ReserveTickets, StartPayment, HandlePaymentWebhook,
-                     ExpireReservations, ReconcilePayments, ProcessOutbox
-    queries/         GetPurchaseStatus (+ puerto de lectura)
-  infrastructure/
-    http/            controllers → commandBus / queryBus
-    persistence/     adaptadores pg
-    fakes/           pasarela y servicio QR simulados
-    jobs/            disparan expiración, reconciliación y outbox
-src/shared/db/       pool, withTransaction, migraciones
+src/purchase/
+  domain/            Purchase.ts, Payment.ts (estados + transiciones), exceptions/,
+                     value-objects/ (Money, TicketQuantity),
+                     puertos (clases abstractas): repositorios atómicos, UnitOfWork, PaymentGateway, TicketIssuer, PurchaseReadModel
+  application/       una carpeta por caso de uso (<Accion>Command/Query + <Accion>Handler):
+                     reserve-tickets, start-payment, handle-payment-webhook,
+                     expire-reservations, reconcile-payments, process-outbox, get-purchase-status;
+                     shared/ (ApplyPaymentResult, ApplyFoundPayments, Backoff, PurchaseJobsConfig)
+  infrastructure/    purchase.module.ts, controllers → commandBus / queryBus, dto/,
+                     persistence/ (adaptadores pg), fakes/ (pasarela y servicio QR simulados),
+                     jobs/ (disparan expiración, reconciliación y outbox)
+src/shared/          domain/ (Clock, AlertNotifier, exceptions/), infrastructure/ (all-exceptions.filter,
+                     alerts/, persistence/: pool, withTransaction, migraciones); nunca importa de purchase/
 migrations/          SQL
 ```
 

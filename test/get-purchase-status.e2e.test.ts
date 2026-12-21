@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { GetPurchaseStatusQuery } from '../src/checkout/application/queries/get-purchase-status/get-purchase-status.query';
+import { GetPurchaseStatusQuery } from 'src/purchase/application/get-purchase-status/GetPurchaseStatusQuery';
 import { createTestApp } from './support/app';
 import { TestDatabase } from './support/database';
 

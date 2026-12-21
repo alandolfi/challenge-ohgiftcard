@@ -16,7 +16,7 @@ Restricción 3: "el tráfico se multiplica por 50 durante 15 minutos", y la mayo
 
 ## Decisión
 
-Alternativa 1. Commands (`ReserveTickets`, `StartPayment`, `HandlePaymentWebhook`, jobs) pasan por dominio + UnitOfWork; queries (`GetPurchaseStatus`) van de SELECT a DTO. Misma Postgres. El estado de la compra se lee de la **base principal** (read-your-writes); la disponibilidad puede ir a réplica/caché (documentado).
+Alternativa 1. Commands (`ReserveTickets`, `StartPayment`, `HandlePaymentWebhook`, jobs) pasan por dominio + UnitOfWork; queries (`GetPurchaseStatus`) van de SELECT a DTO. Misma Postgres. El estado de la compra se lee de la **base principal** (read-your-writes); la disponibilidad puede ir a réplica/caché (documentado). Mecánica: una carpeta por caso de uso en `src/purchase/application/<caso-de-uso>/` con `<Accion>Command.ts`/`<Accion>Query.ts` y `<Accion>Handler.ts`; el lado query lee por el puerto `PurchaseReadModel` (clase abstracta en `domain/`, adaptador `PgPurchaseReadModel`).
 
 ## Por qué se descartaron las otras
 

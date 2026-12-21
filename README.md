@@ -16,7 +16,7 @@ npm test           # jest --runInBand, todas las suites contra Postgres real
 npm run typecheck  # tsc --noEmit
 ```
 
-La pasarela y el servicio QR son fakes configurables (`src/checkout/infrastructure/fakes/`); el reloj es falso y los jobs se disparan a mano, así los tests son deterministas.
+La pasarela y el servicio QR son fakes configurables (`src/purchase/infrastructure/fakes/`; las alertas en `src/shared/infrastructure/alerts/`); el reloj es falso y los jobs se disparan a mano, así los tests son deterministas.
 
 ## Correr la app
 
@@ -26,7 +26,7 @@ docker compose exec -T postgres psql -U checkout -d checkout < migrations/001_in
 npm run build && npm start   # escucha en :3000 y arranca expirador, reconciliador y worker de outbox
 ```
 
-**Las migraciones no se aplican solas:** `npm start` no ejecuta `migrations/001_init.sql` (la función `migrate()` de `src/shared/db/database.ts` solo la usan los tests). Sin el paso de `psql` la app arranca pero toda request falla por tablas inexistentes. Con `psql` local, equivalente: `psql postgres://checkout:checkout@localhost:5432/checkout -f migrations/001_init.sql`. La migración no es re-ejecutable (crea tablas sin `IF NOT EXISTS`).
+**Las migraciones no se aplican solas:** `npm start` no ejecuta `migrations/001_init.sql` (la función `migrate()` de `src/shared/infrastructure/persistence/database.ts` solo la usan los tests). Sin el paso de `psql` la app arranca pero toda request falla por tablas inexistentes. Con `psql` local, equivalente: `psql postgres://checkout:checkout@localhost:5432/checkout -f migrations/001_init.sql`. La migración no es re-ejecutable (crea tablas sin `IF NOT EXISTS`).
 
 No hay endpoints de catálogo: los eventos y sectores se cargan por SQL, por ejemplo:
 
@@ -79,28 +79,34 @@ No configurables por entorno: TTL de reserva (10 min), retención máxima (15 mi
 
 ## Mapa del repositorio
 
-Hexagonal con un bounded context `checkout` y CQRS liviano (commands por `CommandBus`, queries por `QueryBus`):
+Hexagonal con un bounded context `purchase` (convenciones de carpetas y nombres estilo [coco](https://github.com/alandolfi/challenge-coco-capital)) y CQRS liviano (commands por `CommandBus`, queries por `QueryBus`):
 
 ```
 src/
-  main.ts, app.setup.ts          arranque (rawBody para la firma), ValidationPipe, filtro de errores
-  shared/db/                     pool pg, withTransaction, migrate (usado por los tests)
-  checkout/
-    checkout.module.ts           composición: puertos ↔ adaptadores
-    domain/                      purchase.ts y payment.ts (estados y transiciones), errors.ts,
-                                 value-objects/ (Money, TicketQuantity)
-    application/
-      commands/                  ReserveTickets, StartPayment, HandlePaymentWebhook,
-                                 ExpireReservations, ReconcilePayments, ProcessOutbox
-      queries/                   GetPurchaseStatus + puerto de lectura (SELECT directo a DTO)
-      services/                  apply-payment-result (lógica única de pago), apply-found-payments, backoff
-      ports/                     repositorios atómicos, UnitOfWork, PaymentGateway, TicketIssuer, Clock, AlertNotifier
-      jobs-config.ts             parámetros de los jobs desde el entorno
+  main.ts, app.setup.ts          arranque (rawBody para la firma), ValidationPipe, filtro de excepciones
+  shared/                        transversal; nunca importa de purchase/
+    domain/                      Clock y AlertNotifier (puertos, clases abstractas),
+                                 exceptions/ (Exception + NotFound, InvalidArgument, Conflict, Unprocessable, ServiceUnavailable)
     infrastructure/
-      http/                      controllers, DTO, firma del webhook, mapeo de errores a HTTP
+      all-exceptions.filter.ts   tipo de excepción → status HTTP; body { code, message, ...details }
+      SystemClock.ts             reloj real
+      alerts/                    LogAlertNotifier (JSON en stderr) e InMemoryAlertNotifier (tests)
+      persistence/               pool pg (token: la clase Pool), withTransaction, Queryable, migrate (usado por los tests)
+  purchase/
+    domain/                      Purchase.ts y Payment.ts (estados y transiciones), PurchaseAlert.ts (catálogo de alertas),
+                                 puertos como clases abstractas (repositorios atómicos, UnitOfWork, PaymentGateway,
+                                 TicketIssuer, PurchaseReadModel), exceptions/ (errores con code), value-objects/ (Money, TicketQuantity)
+    application/                 una carpeta por caso de uso: <Accion>Command|Query.ts + <Accion>Handler.ts
+      reserve-tickets/, start-payment/, handle-payment-webhook/,
+      expire-reservations/, reconcile-payments/, process-outbox/, get-purchase-status/
+      shared/                    ApplyPaymentResult (lógica única de pago), ApplyFoundPayments, Backoff, PurchaseJobsConfig
+    infrastructure/
+      purchase.module.ts         composición: { provide: Puerto, useClass/useFactory: Adaptador }
+      purchase.controller.ts, payment-webhook.controller.ts   despachan por CommandBus / QueryBus
+      dto/                       ReserveTicketsDto (class-validator)
+      request-context.ts, webhook-signature.ts, PaymentWebhookConfig.ts
       persistence/               adaptadores pg (SQL explícito), PgUnitOfWork y PgPurchaseReadModel
-      fakes/                     pasarela, servicio QR y alertas en memoria
-      alerts/                    alertas como líneas JSON en stderr
+      fakes/                     pasarela y servicio QR en memoria
       jobs/                      scheduler (setInterval) de expirador, reconciliador y outbox
 migrations/001_init.sql          esquema con invariantes en la base (CHECK, índices únicos parciales)
 test/                            e2e contra Postgres real; support/ con harness y helpers
