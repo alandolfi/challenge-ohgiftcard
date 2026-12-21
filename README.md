@@ -45,12 +45,11 @@ El usuario autenticado llega resuelto en `x-user-id` (supuesto: la autenticació
 | Método y ruta | Headers | Body | Respuesta |
 |---|---|---|---|
 | `POST /purchases` | `x-user-id`, `Idempotency-Key` (8–64 `[A-Za-z0-9_-]`) | `{ "sectorId": uuid, "quantity": int ≥ 1 }` | `201 { purchaseId, status, quantity, amountCents, expiresAt }`. Misma key → misma compra |
+| `GET /purchases/:id` | `x-user-id` | — | `200 { purchaseId, status, sectorId, quantity, amountCents, expiresAt, payment }`, con `payment = { paymentId, status, checkoutUrl }` o `null` si no se inició el pago. Pago mostrado: el ganador (el que pagó la compra, aunque luego se reembolse); si no hay, el más reciente. Lee de la base principal (read-your-writes): sirve para el polling tras el redirect |
 | `POST /purchases/:id/payment` | `x-user-id` | — | `200 { purchaseId, status, paymentId, checkoutUrl, expiresAt }`. Idempotente: reintentos y otro dispositivo reciben el mismo pago |
 | `POST /webhooks/payments` | `x-signature`: HMAC-SHA256 hex del body crudo con `PAYMENT_WEBHOOK_SECRET` | `{ "paymentId": string }` (el resto se ignora) | `200 { outcome }`. El estado y el monto se re-consultan a la pasarela |
 
-`GET /purchases/:id` **no está implementado** (el plan lo prevé para el polling del front tras el redirect; ver `docs/diseno.md` §7).
-
-Códigos: `400` body inválido, `Idempotency-Key` inválida, `INVALID_REQUEST` (p. ej. `quantity` mayor al límite por cuenta) o webhook sin `paymentId` · `401` falta `x-user-id` o firma de webhook inválida (con alerta) · `404 NOT_FOUND` sector, compra ajena/inexistente o pago desconocido en el webhook · `409 SOLD_OUT`, `ACTIVE_PURCHASE_EXISTS` (incluye `activePurchaseId`), `PURCHASE_EXPIRED`, `PURCHASE_NOT_PAYABLE`, `PAYMENT_IN_PROGRESS` · `422 TICKET_LIMIT_EXCEEDED`, `IDEMPOTENCY_KEY_REUSED` · `503 PAYMENT_GATEWAY_UNAVAILABLE` (el cliente o la pasarela reintentan).
+Códigos: `400` body inválido, id de compra que no es UUID, `Idempotency-Key` inválida, `INVALID_REQUEST` (p. ej. `quantity` mayor al límite por cuenta) o webhook sin `paymentId` · `401` falta `x-user-id` o firma de webhook inválida (con alerta) · `404 NOT_FOUND` sector, compra ajena/inexistente o pago desconocido en el webhook · `409 SOLD_OUT`, `ACTIVE_PURCHASE_EXISTS` (incluye `activePurchaseId`), `PURCHASE_EXPIRED`, `PURCHASE_NOT_PAYABLE`, `PAYMENT_IN_PROGRESS` · `422 TICKET_LIMIT_EXCEEDED`, `IDEMPOTENCY_KEY_REUSED` · `503 PAYMENT_GATEWAY_UNAVAILABLE` (el cliente o la pasarela reintentan).
 
 ## Variables de entorno
 
@@ -80,7 +79,7 @@ No configurables por entorno: TTL de reserva (10 min), retención máxima (15 mi
 
 ## Mapa del repositorio
 
-Hexagonal con un bounded context `checkout` y CQRS liviano (commands por `CommandBus`):
+Hexagonal con un bounded context `checkout` y CQRS liviano (commands por `CommandBus`, queries por `QueryBus`):
 
 ```
 src/
@@ -93,12 +92,13 @@ src/
     application/
       commands/                  ReserveTickets, StartPayment, HandlePaymentWebhook,
                                  ExpireReservations, ReconcilePayments, ProcessOutbox
+      queries/                   GetPurchaseStatus + puerto de lectura (SELECT directo a DTO)
       services/                  apply-payment-result (lógica única de pago), apply-found-payments, backoff
       ports/                     repositorios atómicos, UnitOfWork, PaymentGateway, TicketIssuer, Clock, AlertNotifier
       jobs-config.ts             parámetros de los jobs desde el entorno
     infrastructure/
       http/                      controllers, DTO, firma del webhook, mapeo de errores a HTTP
-      persistence/               adaptadores pg (SQL explícito) y PgUnitOfWork
+      persistence/               adaptadores pg (SQL explícito), PgUnitOfWork y PgPurchaseReadModel
       fakes/                     pasarela, servicio QR y alertas en memoria
       alerts/                    alertas como líneas JSON en stderr
       jobs/                      scheduler (setInterval) de expirador, reconciliador y outbox
@@ -119,4 +119,4 @@ test/                            e2e contra Postgres real; support/ con harness 
 | 7 | Evasión del límite por pago tardío | `payment-webhook.e2e` — "refunds a late payment that would let the account exceed…", "never lets a late payment and a concurrent new reservation…" |
 | 8 | Emisión con timeouts hasta agotar el plazo | `process-outbox.e2e` — "test 8: timeouts until the 6 h deadline…" |
 
-Además: `expire-reservations.e2e` (expirador, gracia, carreras con webhook), `expire-reservations.concurrency.e2e` (regresión del peor caso: consulta "pending" → webhook aplica → expirar no toca la compra), `process-outbox.e2e` (backoff, 4xx, reembolsos, huérfanos, leases), `start-payment.e2e` (timeout al crear, compra ajena), `purchases.http.e2e` (HTTP), `webhook-secret.test` y `database.e2e` (CHECK de stock).
+Además: `expire-reservations.e2e` (expirador, gracia, carreras con webhook), `expire-reservations.concurrency.e2e` (regresión del peor caso: consulta "pending" → webhook aplica → expirar no toca la compra), `process-outbox.e2e` (backoff, 4xx, reembolsos, huérfanos, leases), `start-payment.e2e` (timeout al crear, compra ajena), `purchases.http.e2e` (HTTP), `get-purchase-status.e2e` (`GET /purchases/:id`: read-your-writes tras cada command, pago mostrado, 404 a compra ajena/inexistente, 401, 400), `webhook-secret.test` y `database.e2e` (CHECK de stock).

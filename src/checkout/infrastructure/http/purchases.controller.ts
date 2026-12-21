@@ -1,5 +1,5 @@
-import { Body, Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { CommandBus } from '@nestjs/cqrs';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import {
   ReserveTicketsCommand,
   ReserveTicketsResult,
@@ -8,12 +8,28 @@ import {
   StartPaymentCommand,
   StartPaymentResult,
 } from '../../application/commands/start-payment/start-payment.command';
+import {
+  GetPurchaseStatusQuery,
+  GetPurchaseStatusResult,
+} from '../../application/queries/get-purchase-status/get-purchase-status.query';
 import { requireIdempotencyKey, requireUserId } from './request-context';
 import { ReserveTicketsDto } from './reserve-tickets.dto';
 
 @Controller('purchases')
 export class PurchasesController {
-  constructor(private readonly commandBus: CommandBus) {}
+  constructor(
+    private readonly commandBus: CommandBus,
+    private readonly queryBus: QueryBus,
+  ) {}
+
+  /** Polling del front tras el redirect (el redirect nunca confirma). Ajena o inexistente → 404. */
+  @Get(':id')
+  status(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('id', new ParseUUIDPipe()) purchaseId: string,
+  ): Promise<GetPurchaseStatusResult> {
+    return this.queryBus.execute(new GetPurchaseStatusQuery(requireUserId(userId), purchaseId));
+  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)

@@ -105,7 +105,7 @@ Nota: una cantidad mayor al límite por cuenta en un solo pedido devuelve **400 
 - **Fila caliente del sector:** el descuento es el último paso de una transacción corta; el lock dura un round-trip. El cuello real son las conexiones: pool acotado (20 por instancia) detrás de PgBouncer. Partir el contador en buckets queda como evolución si una medición lo justifica.
 - **Sold-out barato:** el chequeo previo sin lock evita transacción e `INSERT` en el caso dominante del pico; la `Idempotency-Key` repetida se responde antes de tocar el sector.
 - **Sala de espera / fila virtual** con tokens de admisión delante del checkout: deja entrar al ritmo que la base soporta (documentado).
-- **Lecturas:** la disponibilidad del catálogo puede ir a réplica o caché; el estado de la compra se lee de la principal (read-your-writes). Hoy no hay endpoints de lectura (ver §7).
+- **Lecturas:** la disponibilidad del catálogo puede ir a réplica o caché; el estado de la compra (`GET /purchases/:id`, query `GetPurchaseStatus`) se lee de la principal (read-your-writes).
 - **API stateless**, escalado horizontal; jobs en varias instancias sin riesgo (transiciones condicionales, `SKIP LOCKED`).
 - **Emisión asíncrona:** el servicio QR lento no frena la confirmación de pagos.
 - **Pasarela:** el reconciliador solo consulta compras con pago iniciado y en lotes, para no chocar con su rate limit. Circuit breaker hacia pasarela y servicio QR, y pausa de venta por evento, quedan documentados.
@@ -115,7 +115,6 @@ Nota: una cantidad mayor al límite por cuenta en un solo pedido devuelve **400 
 **Supuestos** (plan §13): la autenticación existe y el usuario llega resuelto (`x-user-id`); la pasarela firma webhooks con HMAC, su refund es idempotente, acepta vencimiento al crear y la referencia no es única; el servicio QR acepta clave de idempotencia, permite consultar por ella y distingue errores transitorios de permanentes; entradas generales (sin asientos), una moneda, montos en centavos; una compra es de un solo sector.
 
 **Diferencias del código respecto del plan:**
-- `GET /purchases/:id` y la query `GetPurchaseStatus` **no están implementados**: hoy CQRS se usa solo del lado de commands (`CommandBus`); el polling del front queda como contrato documentado.
 - Columnas agregadas: `purchases.payment_attempt_until`, `payment_started_at`, `last_reconciled_at`; `payments.won`, `checkout_url`; `outbox.lease_token`; `purchase_id` nullable en `payments` y `outbox` (pagos huérfanos).
 - El expirador saltea compras con lease de creación de pago activo; un error de la consulta por clave al agotar el plazo cuenta como desconocido (revisión manual); antes de esa consulta se hace un último intento de emisión.
 - Las migraciones no se aplican al arrancar (ver README).
