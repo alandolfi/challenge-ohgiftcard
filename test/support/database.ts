@@ -15,12 +15,13 @@ export class TestDatabase {
 
   async reset(): Promise<void> {
     await this.pool.query(
-      'TRUNCATE outbox, payment_inbox, purchases, sectors, events RESTART IDENTITY CASCADE',
+      'TRUNCATE outbox, payment_inbox, payments, purchases, sectors, events RESTART IDENTITY CASCADE',
     );
   }
 
   async stop(): Promise<void> {
-    await this.pool?.end();
+    // La app de Nest cierra el pool en su shutdown; no cerrarlo dos veces.
+    if (this.pool && !this.pool.ended) await this.pool.end();
     await this.container?.stop();
   }
 

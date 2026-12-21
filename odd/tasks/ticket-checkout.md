@@ -30,7 +30,7 @@ Stack: TypeScript, NestJS, PostgreSQL con `pg` directo (sin ORM), tests contra P
 ## Tasks
 Orden según plan §17.
 - [x] T1 (S9) Scaffold: TS + pg + migración + harness Testcontainers — inline — commit: 2f4eb8b
-- [ ] T2 (S7, S8) Esqueleto del documento de diseño y de los ADRs (títulos + decisión en una línea) — inline — commit: -
+- [x] T2 (S7, S8) Esqueleto del documento de diseño y de los ADRs (títulos + decisión en una línea) — inline — commit: 42ff862
 - [ ] T3 (S1, S4, S11, S12, S21, S23) Migración v2 (editando 001) + reserva con chequeo previo, tests 1–2 (parte reserva) — inline — Risk: item 4 — commit: -
 - [ ] T4 (S2, S5, S13, S21, S22, S23) StartPayment idempotente + webhook + lógica única de pago aprobado, tests 2–5 y 7 — inline — Risk: item 2 — commit: -
 - [ ] T5 (S2, S5, S12) Expirador (consulta pasarela) + reconciliador, test 6 — inline — commit: -
