@@ -6,6 +6,7 @@ import { NotFoundError } from 'src/purchase/domain/exceptions/NotFoundError';
 import { SoldOutError } from 'src/purchase/domain/exceptions/SoldOutError';
 import { TicketLimitExceededError } from 'src/purchase/domain/exceptions/TicketLimitExceededError';
 import { Purchase } from 'src/purchase/domain/Purchase';
+import { PurchaseRepository } from 'src/purchase/domain/PurchaseRepository';
 import { Money } from 'src/purchase/domain/value-objects/Money';
 import { TicketQuantity } from 'src/purchase/domain/value-objects/TicketQuantity';
 import { Clock } from 'src/shared/domain/Clock';
@@ -60,12 +61,7 @@ export class ReserveTicketsHandler implements ICommandHandler<ReserveTicketsComm
         createdAt,
       });
 
-      if (!purchase) {
-        const sameKey = await purchases.findByIdempotencyKey(cmd.userId, cmd.idempotencyKey);
-        if (sameKey) return replay(sameKey, requestHash);
-        const active = await purchases.findActive(cmd.userId, sector.eventId);
-        throw new ActivePurchaseExistsError(active?.id ?? null);
-      }
+      if (!purchase) return resolveConflict(purchases, cmd, sector.eventId, requestHash);
 
       // Incluye la compra recién insertada.
       const held = await purchases.countHeldTickets(cmd.userId, sector.eventId);
@@ -76,6 +72,19 @@ export class ReserveTicketsHandler implements ICommandHandler<ReserveTicketsComm
       return toResult(purchase);
     });
   }
+}
+
+/** No se pudo insertar: es el mismo pedido repetido, o la cuenta ya tiene una compra activa. */
+async function resolveConflict(
+  purchases: PurchaseRepository,
+  cmd: ReserveTicketsCommand,
+  eventId: string,
+  requestHash: string,
+): Promise<ReserveTicketsResult> {
+  const sameKey = await purchases.findByIdempotencyKey(cmd.userId, cmd.idempotencyKey);
+  if (sameKey) return replay(sameKey, requestHash);
+  const active = await purchases.findActive(cmd.userId, eventId);
+  throw new ActivePurchaseExistsError(active?.id ?? null);
 }
 
 function hashRequest(sectorId: string, quantity: number): string {

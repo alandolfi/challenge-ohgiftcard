@@ -1,3 +1,4 @@
+import { IssuanceLookup } from 'src/purchase/domain/TicketIssuer';
 import { HandlePaymentWebhookCommand } from 'src/purchase/application/handle-payment-webhook/HandlePaymentWebhookCommand';
 import { ProcessOutboxCommand, ProcessOutboxResult } from 'src/purchase/application/process-outbox/ProcessOutboxCommand';
 import { ReserveTicketsCommand } from 'src/purchase/application/reserve-tickets/ReserveTicketsCommand';
@@ -147,7 +148,7 @@ describe('ProcessOutbox (emisión, reembolsos, alertas)', () => {
     const { purchaseId, paymentId } = await paidPurchase('alice', sectorId, 2);
     const created = (await msg('ISSUE_TICKETS'))!.created_at.getTime();
     app.issuer.always('timeout-after-issue'); // el servicio QR emitió, pero la respuesta se perdió
-    app.issuer.lookup = 'UNKNOWN'; // y no puede confirmar por clave de idempotencia
+    app.issuer.lookup = IssuanceLookup.UNKNOWN; // y no puede confirmar por clave de idempotencia
 
     let runs = 0;
     while ((await msg('ISSUE_TICKETS'))!.status === 'PENDING' && runs < 300) {

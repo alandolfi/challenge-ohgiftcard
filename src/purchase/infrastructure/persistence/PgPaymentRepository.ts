@@ -45,7 +45,7 @@ export class PgPaymentRepository implements PaymentRepository {
 
   async transition(paymentId: string, from: readonly PaymentStatus[], to: PaymentStatus): Promise<boolean> {
     const { rowCount } = await this.db.query(
-      `UPDATE payments SET status = $3, won = won OR $3 = 'APPROVED', updated_at = now()
+      `UPDATE payments SET status = $3, won = won OR $3 = '${PaymentStatus.APPROVED}', updated_at = now()
         WHERE payment_id = $1 AND status = ANY($2)`,
       [paymentId, from, to],
     );

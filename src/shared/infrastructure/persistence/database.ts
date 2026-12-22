@@ -1,9 +1,16 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Logger } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 
+const logger = new Logger('Database');
+
 export function createPool(connectionString: string, max = 20): Pool {
-  return new Pool({ connectionString, max });
+  const pool = new Pool({ connectionString, max });
+  // Sin este listener, un corte de una conexión libre (p. ej. Postgres se reinicia) termina el proceso.
+  // El pool ya la descartó: la próxima query abre otra.
+  pool.on('error', (error) => logger.error(`Idle connection lost: ${error.message}`));
+  return pool;
 }
 
 /**

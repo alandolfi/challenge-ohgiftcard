@@ -7,15 +7,21 @@
  *
  * Un pago extra aprobado NUNCA pasa por APPROVED: va directo a REFUND_PENDING (S23).
  */
-export type PaymentStatus = 'CREATED' | 'APPROVED' | 'REJECTED' | 'REFUND_PENDING' | 'REFUNDED';
+export enum PaymentStatus {
+  CREATED = 'CREATED',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+  REFUND_PENDING = 'REFUND_PENDING',
+  REFUNDED = 'REFUNDED',
+}
 
 const TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
-  CREATED: ['APPROVED', 'REJECTED', 'REFUND_PENDING'],
+  [PaymentStatus.CREATED]: [PaymentStatus.APPROVED, PaymentStatus.REJECTED, PaymentStatus.REFUND_PENDING],
   // La pasarela re-consultada manda: un pago rechazado que luego aparece aprobado se procesa.
-  REJECTED: ['APPROVED', 'REFUND_PENDING'],
-  APPROVED: ['REFUND_PENDING'],
-  REFUND_PENDING: ['REFUNDED'],
-  REFUNDED: [],
+  [PaymentStatus.REJECTED]: [PaymentStatus.APPROVED, PaymentStatus.REFUND_PENDING],
+  [PaymentStatus.APPROVED]: [PaymentStatus.REFUND_PENDING],
+  [PaymentStatus.REFUND_PENDING]: [PaymentStatus.REFUNDED],
+  [PaymentStatus.REFUNDED]: [],
 };
 
 /** Estados desde los que se puede pasar a `to`. Se usan como `WHERE status = ANY(from)`. */
@@ -24,7 +30,7 @@ export function sourcesOf(to: PaymentStatus): PaymentStatus[] {
 }
 
 /** Estados que ya resolvieron el destino del dinero de un pago aprobado. */
-export const SETTLED_PAYMENT_STATUSES: readonly PaymentStatus[] = ['APPROVED', 'REFUND_PENDING', 'REFUNDED'];
+export const SETTLED_PAYMENT_STATUSES: readonly PaymentStatus[] = [PaymentStatus.APPROVED, PaymentStatus.REFUND_PENDING, PaymentStatus.REFUNDED];
 
 export interface Payment {
   paymentId: string;

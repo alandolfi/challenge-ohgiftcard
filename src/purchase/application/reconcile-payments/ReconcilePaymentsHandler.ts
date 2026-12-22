@@ -3,6 +3,7 @@ import { PurchaseJobsConfig } from 'src/purchase/application/shared/PurchaseJobs
 import { AlertNotifier } from 'src/shared/domain/AlertNotifier';
 import { Clock } from 'src/shared/domain/Clock';
 import { GatewayPayment, PaymentGateway } from 'src/purchase/domain/PaymentGateway';
+import { Purchase } from 'src/purchase/domain/Purchase';
 import { UnitOfWork } from 'src/purchase/domain/UnitOfWork';
 import { applyFoundPayments, finalPayments, RESOLVED_APPROVED_OUTCOMES } from 'src/purchase/application/shared/ApplyFoundPayments';
 import { ReconcilePaymentsCommand, ReconcilePaymentsResult } from './ReconcilePaymentsCommand';
@@ -36,22 +37,33 @@ export class ReconcilePaymentsHandler implements ICommandHandler<ReconcilePaymen
     const result: ReconcilePaymentsResult = { checked: candidates.length, applied: [], failed: [] };
 
     for (const purchase of candidates) {
-      let found: GatewayPayment[];
-      try {
-        found = await this.gateway.findPaymentsByReference(purchase.id);
-      } catch {
-        result.failed.push(purchase.id);
-        await purchases.markReconciled(purchase.id, now);
-        continue;
-      }
-      const toApply = finalPayments(found);
-      if (toApply.length > 0) {
-        const applied = await this.uow.run((repos) => applyFoundPayments(repos, toApply, 'reconciler', now));
-        for (const alert of applied.flatMap((r) => r.alerts)) await this.alerts.notify(alert);
-        if (applied.some((r) => RESOLVED_APPROVED_OUTCOMES.includes(r.outcome))) result.applied.push(purchase.id);
-      }
+      await this.reconcile(purchase, now, result);
+      // También si la pasarela falló: la próxima corrida empieza por las que hace más que no se miran.
       await purchases.markReconciled(purchase.id, now);
     }
     return result;
+  }
+
+  private async reconcile(purchase: Purchase, now: Date, result: ReconcilePaymentsResult): Promise<void> {
+    const found = await this.findGatewayPayments(purchase);
+    if (!found) {
+      result.failed.push(purchase.id);
+      return;
+    }
+    const toApply = finalPayments(found);
+    if (toApply.length === 0) return;
+
+    const applied = await this.uow.run((repos) => applyFoundPayments(repos, toApply, 'reconciler', now));
+    for (const alert of applied.flatMap((r) => r.alerts)) await this.alerts.notify(alert);
+    if (applied.some((r) => RESOLVED_APPROVED_OUTCOMES.includes(r.outcome))) result.applied.push(purchase.id);
+  }
+
+  /** null = la pasarela no respondió. */
+  private async findGatewayPayments(purchase: Purchase): Promise<GatewayPayment[] | null> {
+    try {
+      return await this.gateway.findPaymentsByReference(purchase.id);
+    } catch {
+      return null;
+    }
   }
 }

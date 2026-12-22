@@ -1,4 +1,13 @@
-export type OutboxMessageType = 'ISSUE_TICKETS' | 'REFUND_PAYMENT';
+export enum OutboxMessageType {
+  ISSUE_TICKETS = 'ISSUE_TICKETS',
+  REFUND_PAYMENT = 'REFUND_PAYMENT',
+}
+
+export enum OutboxStatus {
+  PENDING = 'PENDING',
+  DONE = 'DONE',
+  FAILED = 'FAILED',
+}
 
 export interface NewOutboxMessage {
   type: OutboxMessageType;
