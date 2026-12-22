@@ -10,30 +10,9 @@ Idea central: **las garantías las da Postgres, no el código**. El stock es un 
 
 ## 2. Flujo de compra
 
-```mermaid
-sequenceDiagram
-  participant U as Persona (front)
-  participant API
-  participant DB as Postgres
-  participant PG as Pasarela
-  participant J as Jobs (expirador / reconciliador / outbox)
-  participant QR as Servicio QR
-  U->>API: POST /purchases (x-user-id, Idempotency-Key)
-  API->>DB: chequeo previo sin lock, luego TX: INSERT RESERVED + límite + UPDATE available>=n
-  U->>API: POST /purchases/:id/payment
-  API->>DB: RESERVED→PAYMENT_PENDING (claim + lease 30 s)
-  API->>PG: createPayment(monto del servidor, reference=purchaseId)
-  API->>DB: payments CREATED
-  U->>PG: paga (redirect de vuelta: no confirma nada)
-  PG->>API: POST /webhooks/payments (x-signature HMAC)
-  API->>PG: getPayment(id) — re-consulta
-  API->>DB: TX: inbox + PAID + payment APPROVED + outbox ISSUE_TICKETS
-  J->>PG: findByReference (si el webhook no llega o la ventana vence)
-  J->>DB: TX: aplica el pago (misma función que el webhook) o EXPIRED + libera stock
-  J->>DB: claim outbox (SKIP LOCKED + lease_token)
-  J->>QR: issue(idempotencyKey=purchaseId)
-  J->>DB: PAID→ISSUED
-```
+![Diagrama de secuencia del flujo de compra: reserva, inicio de pago, confirmación y emisión](img/flujo-de-compra.png)
+
+_Fuente editable: [`flujo-de-compra.mmd`](img/flujo-de-compra.mmd) (Mermaid)._
 
 1. **Reserva** (`ReserveTickets`): la `Idempotency-Key` repetida devuelve la misma compra (otro payload → 422). Si `available < n` responde sold-out sin abrir transacción. En la transacción: lock por cuenta+evento, `INSERT … ON CONFLICT DO NOTHING`, validación del límite por cuenta y, **al final**, el descuento de stock. TTL 10 min (por evento).
 2. **Inicio de pago** (`StartPayment`, idempotente): el claim `RESERVED → PAYMENT_PENDING` extiende `expires_at` hasta como máximo `created_at + 15 min` ([ADR 0003](adr/0003-pago-tardio-y-retencion.md)). Un lease (`payment_attempt_until`, 30 s) asegura un solo intento de creación a la vez; el otro dispositivo recibe el mismo pago o `409 PAYMENT_IN_PROGRESS`. Si la creación hizo timeout, el reintento **busca por referencia antes de crear**.
