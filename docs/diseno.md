@@ -19,9 +19,9 @@ sequenceDiagram
   participant J as Jobs (expirador / reconciliador / outbox)
   participant QR as Servicio QR
   U->>API: POST /purchases (x-user-id, Idempotency-Key)
-  API->>DB: chequeo previo sin lock&#59; TX: INSERT RESERVED + límite + UPDATE available>=n
+  API->>DB: chequeo previo sin lock, luego TX: INSERT RESERVED + límite + UPDATE available>=n
   U->>API: POST /purchases/:id/payment
-  API->>DB: RESERVED (claim + lease 30 s)
+  API->>DB: RESERVED→PAYMENT_PENDING (claim + lease 30 s)
   API->>PG: createPayment(monto del servidor, reference=purchaseId)
   API->>DB: payments CREATED
   U->>PG: paga (redirect de vuelta: no confirma nada)
@@ -29,6 +29,7 @@ sequenceDiagram
   API->>PG: getPayment(id) — re-consulta
   API->>DB: TX: inbox + PAID + payment APPROVED + outbox ISSUE_TICKETS
   J->>PG: findByReference (si el webhook no llega o la ventana vence)
+  J->>DB: TX: aplica el pago (misma función que el webhook) o EXPIRED + libera stock
   J->>DB: claim outbox (SKIP LOCKED + lease_token)
   J->>QR: issue(idempotencyKey=purchaseId)
   J->>DB: PAID→ISSUED
