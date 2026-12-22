@@ -6,10 +6,16 @@ import { createPool, migrate } from 'src/shared/infrastructure/persistence/datab
 export class TestDatabase {
   private container!: StartedPostgreSqlContainer;
   pool!: Pool;
+  private stopping = false;
 
   async start(): Promise<void> {
     this.container = await new PostgreSqlContainer('postgres:16-alpine').start();
     this.pool = createPool(this.container.getConnectionUri(), 60);
+    // pool.end() resuelve antes de que se cierren los sockets: al apagar el contenedor, Postgres puede
+    // cortar alguno. Solo se ignora durante el apagado; en cualquier otro momento el error es real.
+    this.pool.on('error', (error) => {
+      if (!this.stopping) throw error;
+    });
     await migrate(this.pool);
   }
 
@@ -20,6 +26,7 @@ export class TestDatabase {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
     // La app de Nest cierra el pool en su shutdown; no cerrarlo dos veces.
     if (this.pool && !this.pool.ended) await this.pool.end();
     await this.container?.stop();
