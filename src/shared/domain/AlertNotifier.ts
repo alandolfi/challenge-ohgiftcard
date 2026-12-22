@@ -1,4 +1,7 @@
-export type AlertSeverity = 'warning' | 'critical';
+export enum AlertSeverity {
+  WARNING = 'warning',
+  CRITICAL = 'critical',
+}
 
 /**
  * Alerta para operaciones. Genérica: cada bounded context define su catálogo de códigos y campos

@@ -1,5 +1,11 @@
 /** Estado de un pago según la pasarela (no confundir con nuestro `PaymentStatus`). */
-export type GatewayPaymentStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'REFUNDED';
+export enum GatewayPaymentStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+  EXPIRED = 'EXPIRED',
+  REFUNDED = 'REFUNDED',
+}
 
 export interface GatewayPayment {
   paymentId: string;

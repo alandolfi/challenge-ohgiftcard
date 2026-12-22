@@ -4,10 +4,10 @@ import { PaymentGatewayUnavailableError } from 'src/purchase/domain/exceptions/P
 import { PaymentInProgressError } from 'src/purchase/domain/exceptions/PaymentInProgressError';
 import { PurchaseExpiredError } from 'src/purchase/domain/exceptions/PurchaseExpiredError';
 import { PurchaseNotPayableError } from 'src/purchase/domain/exceptions/PurchaseNotPayableError';
-import { Payment } from 'src/purchase/domain/Payment';
-import { Purchase } from 'src/purchase/domain/Purchase';
+import { Payment, PaymentStatus } from 'src/purchase/domain/Payment';
+import { Purchase, PurchaseStatus } from 'src/purchase/domain/Purchase';
 import { Clock } from 'src/shared/domain/Clock';
-import { GatewayPayment, PaymentGateway } from 'src/purchase/domain/PaymentGateway';
+import { GatewayPayment, GatewayPaymentStatus, PaymentGateway } from 'src/purchase/domain/PaymentGateway';
 import { UnitOfWork } from 'src/purchase/domain/UnitOfWork';
 import { StartPaymentCommand, StartPaymentResult } from './StartPaymentCommand';
 
@@ -42,7 +42,7 @@ export class StartPaymentHandler implements ICommandHandler<StartPaymentCommand,
     const now = this.clock.now();
     const leaseUntil = new Date(now.getTime() + PAYMENT_ATTEMPT_LEASE_MS);
 
-    if (purchase.status !== 'RESERVED') return this.resume(purchase, now, leaseUntil);
+    if (purchase.status !== PurchaseStatus.RESERVED) return this.resume(purchase, now, leaseUntil);
     if (purchase.expiresAt <= now) throw new PurchaseExpiredError();
 
     const claimed = await purchases.claimForPayment(purchase.id, now, leaseUntil);
@@ -81,7 +81,7 @@ export class StartPaymentHandler implements ICommandHandler<StartPaymentCommand,
     const found = await this.callGateway(purchase, leaseUntil, () => this.gateway.findPaymentsByReference(purchase.id));
     for (const gp of found) await this.recordFound(purchase, gp);
 
-    const reusable = found.find((gp) => gp.status === 'PENDING') ?? found.find((gp) => gp.status === 'APPROVED');
+    const reusable = found.find((gp) => gp.status === GatewayPaymentStatus.PENDING) ?? found.find((gp) => gp.status === GatewayPaymentStatus.APPROVED);
     if (reusable) await this.uow.repos.purchases.releasePaymentAttempt(purchase.id, leaseUntil);
     return reusable;
   }
@@ -96,7 +96,7 @@ export class StartPaymentHandler implements ICommandHandler<StartPaymentCommand,
         expiresAt: purchase.expiresAt,
       }),
     );
-    await this.record(purchase, created.paymentId, purchase.amountCents, created.checkoutUrl, 'CREATED');
+    await this.record(purchase, created.paymentId, purchase.amountCents, created.checkoutUrl, PaymentStatus.CREATED);
     await this.uow.repos.purchases.releasePaymentAttempt(purchase.id, leaseUntil);
     return toResult(purchase, created);
   }
@@ -120,8 +120,8 @@ export class StartPaymentHandler implements ICommandHandler<StartPaymentCommand,
    * se pueden pagar quedan REJECTED para no ofrecerlos de nuevo.
    */
   private async recordFound(purchase: Purchase, gp: GatewayPayment): Promise<void> {
-    if (gp.status === 'REFUNDED') return;
-    const status = gp.status === 'PENDING' || gp.status === 'APPROVED' ? 'CREATED' : 'REJECTED';
+    if (gp.status === GatewayPaymentStatus.REFUNDED) return;
+    const status = gp.status === GatewayPaymentStatus.PENDING || gp.status === GatewayPaymentStatus.APPROVED ? PaymentStatus.CREATED : PaymentStatus.REJECTED;
     await this.record(purchase, gp.paymentId, gp.amountCents, gp.checkoutUrl, status);
   }
 
@@ -130,21 +130,21 @@ export class StartPaymentHandler implements ICommandHandler<StartPaymentCommand,
     paymentId: string,
     amountCents: number,
     checkoutUrl: string,
-    status: 'CREATED' | 'REJECTED',
+    status: PaymentStatus.CREATED | PaymentStatus.REJECTED,
   ): Promise<void> {
     await this.uow.repos.payments.insertIfAbsent({ paymentId, purchaseId: purchase.id, amountCents, status, checkoutUrl });
   }
 }
 
 function assertPayable(purchase: Purchase, now: Date): void {
-  if (purchase.status === 'RESERVED' || purchase.status === 'EXPIRED') throw new PurchaseExpiredError();
-  if (purchase.status !== 'PAYMENT_PENDING') throw new PurchaseNotPayableError(purchase.status);
+  if (purchase.status === PurchaseStatus.RESERVED || purchase.status === PurchaseStatus.EXPIRED) throw new PurchaseExpiredError();
+  if (purchase.status !== PurchaseStatus.PAYMENT_PENDING) throw new PurchaseNotPayableError(purchase.status);
   if (purchase.expiresAt <= now) throw new PurchaseExpiredError();
 }
 
 /** Un pago todavía pagable (CREATED) o ya aprobado (el webhook lo aplicará): no se crea otro. */
 function usablePayment(payments: Payment[]): Payment | undefined {
-  return payments.find((p) => p.status === 'CREATED' && p.checkoutUrl) ?? payments.find((p) => p.status === 'APPROVED');
+  return payments.find((p) => p.status === PaymentStatus.CREATED && p.checkoutUrl) ?? payments.find((p) => p.status === PaymentStatus.APPROVED);
 }
 
 function toResult(purchase: Purchase, payment: { paymentId: string; checkoutUrl: string | null }): StartPaymentResult {

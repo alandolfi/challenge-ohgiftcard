@@ -1,5 +1,5 @@
 import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
-import { assertTransition, Purchase } from 'src/purchase/domain/Purchase';
+import { assertTransition, Purchase, PurchaseStatus } from 'src/purchase/domain/Purchase';
 import { PurchaseJobsConfig } from 'src/purchase/application/shared/PurchaseJobsConfig';
 import { AlertNotifier } from 'src/shared/domain/AlertNotifier';
 import { PurchaseAlert } from 'src/purchase/domain/PurchaseAlert';
@@ -7,6 +7,7 @@ import { Clock } from 'src/shared/domain/Clock';
 import { GatewayPayment, PaymentGateway } from 'src/purchase/domain/PaymentGateway';
 import { TransactionalRepositories, UnitOfWork } from 'src/purchase/domain/UnitOfWork';
 import { applyFoundPayments, finalPayments } from 'src/purchase/application/shared/ApplyFoundPayments';
+import { PaymentOutcome } from 'src/purchase/application/shared/ApplyPaymentResult';
 import { ExpireReservationsCommand, ExpireReservationsResult } from './ExpireReservationsCommand';
 
 interface Settlement {
@@ -43,11 +44,11 @@ export class ExpireReservationsHandler implements ICommandHandler<ExpireReservat
     const result: ExpireReservationsResult = { expired: [], paid: [], deferred: [] };
     const { purchases } = this.uow.repos;
 
-    for (const purchase of await purchases.findDueForExpiration('RESERVED', now, limit)) {
+    for (const purchase of await purchases.findDueForExpiration(PurchaseStatus.RESERVED, now, limit)) {
       await this.expire(purchase, now, result);
     }
 
-    for (const purchase of await purchases.findDueForExpiration('PAYMENT_PENDING', now, limit)) {
+    for (const purchase of await purchases.findDueForExpiration(PurchaseStatus.PAYMENT_PENDING, now, limit)) {
       await this.settlePending(purchase, now, result);
     }
     return result;
@@ -98,18 +99,18 @@ async function settle(
 ): Promise<Settlement> {
   const applied = await applyFoundPayments(repos, finalPayments(found), 'expirer', now);
   const alerts: PurchaseAlert[] = applied.flatMap((r) => r.alerts);
-  if (applied.some((r) => r.outcome === 'PAID')) return { kind: 'paid', alerts };
+  if (applied.some((r) => r.outcome === PaymentOutcome.PAID)) return { kind: 'paid', alerts };
 
   // Bloquea la fila: un webhook concurrente aplica antes o después, nunca a la vez.
   const current = await repos.purchases.findByIdForUpdate(purchase.id);
-  if (current?.status !== 'PAYMENT_PENDING') return { kind: 'unchanged', alerts };
+  if (current?.status !== PurchaseStatus.PAYMENT_PENDING) return { kind: 'unchanged', alerts };
   const expired = await expireAndRelease(repos, current, now);
   return { kind: expired ? 'expired' : 'unchanged', alerts };
 }
 
 /** EXPIRED condicional + devolución del stock, en la transacción recibida. false = otro ganó. */
 async function expireAndRelease(repos: TransactionalRepositories, purchase: Purchase, now: Date): Promise<boolean> {
-  assertTransition(purchase.status, 'EXPIRED');
+  assertTransition(purchase.status, PurchaseStatus.EXPIRED);
   if (!(await repos.purchases.expire(purchase.id, purchase.status, now))) return false;
   await repos.sectors.release(purchase.sectorId, purchase.quantity);
   return true;

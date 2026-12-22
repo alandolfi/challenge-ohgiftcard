@@ -1,7 +1,7 @@
-import { GatewayPayment } from 'src/purchase/domain/PaymentGateway';
+import { GatewayPayment, GatewayPaymentStatus } from 'src/purchase/domain/PaymentGateway';
 import { PaymentNotificationSource } from 'src/purchase/domain/PaymentInboxRepository';
 import { TransactionalRepositories } from 'src/purchase/domain/UnitOfWork';
-import { ApplyPaymentResult, applyPaymentResult } from 'src/purchase/application/shared/ApplyPaymentResult';
+import { ApplyPaymentResult, applyPaymentResult, PaymentOutcome } from 'src/purchase/application/shared/ApplyPaymentResult';
 
 /**
  * Pagos encontrados por referencia (expirador y reconciliador) que tienen resultado final. Los
@@ -9,8 +9,8 @@ import { ApplyPaymentResult, applyPaymentResult } from 'src/purchase/application
  */
 export function finalPayments(found: GatewayPayment[]): GatewayPayment[] {
   return [
-    ...found.filter((gp) => gp.status === 'APPROVED'),
-    ...found.filter((gp) => gp.status === 'REJECTED'),
+    ...found.filter((gp) => gp.status === GatewayPaymentStatus.APPROVED),
+    ...found.filter((gp) => gp.status === GatewayPaymentStatus.REJECTED),
   ];
 }
 
@@ -34,10 +34,10 @@ export async function applyFoundPayments(
 
 /** Resultados en los que un pago aprobado quedó resuelto en esta aplicación (ganó o se reembolsa). */
 export const RESOLVED_APPROVED_OUTCOMES = [
-  'PAID',
-  'LATE_PAID',
-  'LATE_REFUNDED',
-  'EXTRA_REFUNDED',
-  'MISMATCH_REFUNDED',
-  'ORPHAN_REFUNDED',
+  PaymentOutcome.PAID,
+  PaymentOutcome.LATE_PAID,
+  PaymentOutcome.LATE_REFUNDED,
+  PaymentOutcome.EXTRA_REFUNDED,
+  PaymentOutcome.MISMATCH_REFUNDED,
+  PaymentOutcome.ORPHAN_REFUNDED,
 ];

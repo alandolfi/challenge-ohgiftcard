@@ -9,23 +9,24 @@
  * El dominio decide QUÉ transición es válida; la base garantiza que se aplique UNA sola vez
  * (UPDATE ... WHERE status = <estado esperado>).
  */
-export type PurchaseStatus =
-  | 'RESERVED'
-  | 'PAYMENT_PENDING'
-  | 'PAID'
-  | 'ISSUED'
-  | 'EXPIRED'
-  | 'REFUND_PENDING'
-  | 'REFUNDED';
+export enum PurchaseStatus {
+  RESERVED = 'RESERVED',
+  PAYMENT_PENDING = 'PAYMENT_PENDING',
+  PAID = 'PAID',
+  ISSUED = 'ISSUED',
+  EXPIRED = 'EXPIRED',
+  REFUND_PENDING = 'REFUND_PENDING',
+  REFUNDED = 'REFUNDED',
+}
 
 const TRANSITIONS: Record<PurchaseStatus, readonly PurchaseStatus[]> = {
-  RESERVED: ['PAYMENT_PENDING', 'PAID', 'EXPIRED'],
-  PAYMENT_PENDING: ['PAID', 'EXPIRED'],
-  EXPIRED: ['PAID'],
-  PAID: ['ISSUED', 'REFUND_PENDING'],
-  REFUND_PENDING: ['REFUNDED'],
-  ISSUED: [],
-  REFUNDED: [],
+  [PurchaseStatus.RESERVED]: [PurchaseStatus.PAYMENT_PENDING, PurchaseStatus.PAID, PurchaseStatus.EXPIRED],
+  [PurchaseStatus.PAYMENT_PENDING]: [PurchaseStatus.PAID, PurchaseStatus.EXPIRED],
+  [PurchaseStatus.EXPIRED]: [PurchaseStatus.PAID],
+  [PurchaseStatus.PAID]: [PurchaseStatus.ISSUED, PurchaseStatus.REFUND_PENDING],
+  [PurchaseStatus.REFUND_PENDING]: [PurchaseStatus.REFUNDED],
+  [PurchaseStatus.ISSUED]: [],
+  [PurchaseStatus.REFUNDED]: [],
 };
 
 export function canTransition(from: PurchaseStatus, to: PurchaseStatus): boolean {
@@ -39,10 +40,10 @@ export function assertTransition(from: PurchaseStatus, to: PurchaseStatus): void
 }
 
 /** Estados que ocupan stock y bloquean una segunda compra activa de la misma cuenta. */
-export const ACTIVE_STATUSES: readonly PurchaseStatus[] = ['RESERVED', 'PAYMENT_PENDING'];
+export const ACTIVE_STATUSES: readonly PurchaseStatus[] = [PurchaseStatus.RESERVED, PurchaseStatus.PAYMENT_PENDING];
 
 /** Estados cuyas entradas cuentan para el límite por cuenta. */
-export const HELD_STATUSES: readonly PurchaseStatus[] = ['RESERVED', 'PAYMENT_PENDING', 'PAID', 'ISSUED'];
+export const HELD_STATUSES: readonly PurchaseStatus[] = [PurchaseStatus.RESERVED, PurchaseStatus.PAYMENT_PENDING, PurchaseStatus.PAID, PurchaseStatus.ISSUED];
 
 export interface Purchase {
   id: string;

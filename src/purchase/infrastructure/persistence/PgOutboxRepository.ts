@@ -1,4 +1,10 @@
-import { ClaimedOutboxMessage, NewOutboxMessage, OutboxRepository, OutboxRetry } from 'src/purchase/domain/OutboxRepository';
+import {
+  ClaimedOutboxMessage,
+  NewOutboxMessage,
+  OutboxRepository,
+  OutboxRetry,
+  OutboxStatus,
+} from 'src/purchase/domain/OutboxRepository';
 import { Queryable } from 'src/shared/infrastructure/persistence/Queryable';
 
 function toClaimed(r: any): ClaimedOutboxMessage {
@@ -15,7 +21,7 @@ function toClaimed(r: any): ClaimedOutboxMessage {
 }
 
 /** Condición de "el lease sigue siendo mío": la cumple a lo sumo un worker por mensaje. */
-const OWNED = `id = $1 AND lease_token = $2 AND status = 'PENDING'`;
+const OWNED = `id = $1 AND lease_token = $2 AND status = '${OutboxStatus.PENDING}'`;
 
 export class PgOutboxRepository implements OutboxRepository {
   constructor(private readonly db: Queryable) {}
@@ -38,7 +44,7 @@ export class PgOutboxRepository implements OutboxRepository {
       `UPDATE outbox o
           SET locked_until = $2, lease_token = gen_random_uuid()
          FROM (SELECT id FROM outbox
-                WHERE status = 'PENDING' AND next_attempt_at <= $1
+                WHERE status = '${OutboxStatus.PENDING}' AND next_attempt_at <= $1
                   AND (locked_until IS NULL OR locked_until <= $1)
                 ORDER BY next_attempt_at, id
                 LIMIT $3
@@ -59,7 +65,7 @@ export class PgOutboxRepository implements OutboxRepository {
 
   async markDone(id: string, leaseToken: string, note?: string): Promise<boolean> {
     const { rowCount } = await this.db.query(
-      `UPDATE outbox SET status = 'DONE', attempts = attempts + 1, locked_until = NULL, lease_token = NULL,
+      `UPDATE outbox SET status = '${OutboxStatus.DONE}', attempts = attempts + 1, locked_until = NULL, lease_token = NULL,
               last_error = coalesce($3, last_error)
         WHERE ${OWNED}`,
       [id, leaseToken, note ?? null],
@@ -69,7 +75,7 @@ export class PgOutboxRepository implements OutboxRepository {
 
   async markFailed(id: string, leaseToken: string, lastError: string, ambiguous: boolean): Promise<boolean> {
     const { rowCount } = await this.db.query(
-      `UPDATE outbox SET status = 'FAILED', attempts = attempts + 1, locked_until = NULL, lease_token = NULL,
+      `UPDATE outbox SET status = '${OutboxStatus.FAILED}', attempts = attempts + 1, locked_until = NULL, lease_token = NULL,
               last_error = $3, had_ambiguous_attempt = had_ambiguous_attempt OR $4
         WHERE ${OWNED}`,
       [id, leaseToken, lastError, ambiguous],

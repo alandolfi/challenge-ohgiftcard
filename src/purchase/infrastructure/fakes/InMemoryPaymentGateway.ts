@@ -1,6 +1,7 @@
 import {
   CreatePaymentInput,
   GatewayPayment,
+  GatewayPaymentStatus,
   PaymentGateway,
 } from 'src/purchase/domain/PaymentGateway';
 
@@ -60,7 +61,7 @@ export class InMemoryPaymentGateway implements PaymentGateway {
       paymentId,
       reference: input.reference,
       amountCents: input.amountCents,
-      status: 'PENDING' as const,
+      status: GatewayPaymentStatus.PENDING,
       checkoutUrl: `https://gateway.example/checkout/${paymentId}`,
       expiresAt: input.expiresAt,
     };
@@ -86,7 +87,7 @@ export class InMemoryPaymentGateway implements PaymentGateway {
     this.refundCalls++;
     if (this.unavailable || this.refundUnavailable) throw new GatewayError('gateway unavailable');
     const p = this.payments.get(paymentId);
-    if (p) p.status = 'REFUNDED';
+    if (p) p.status = GatewayPaymentStatus.REFUNDED;
   }
 
   // --- control desde los tests ---
@@ -94,12 +95,12 @@ export class InMemoryPaymentGateway implements PaymentGateway {
   /** La persona pagó. `amountCents` permite simular un monto distinto al pedido. */
   approve(paymentId: string, opts: { amountCents?: number } = {}): void {
     const p = this.mustGet(paymentId);
-    p.status = 'APPROVED';
+    p.status = GatewayPaymentStatus.APPROVED;
     if (opts.amountCents !== undefined) p.amountCents = opts.amountCents;
   }
 
   reject(paymentId: string): void {
-    this.mustGet(paymentId).status = 'REJECTED';
+    this.mustGet(paymentId).status = GatewayPaymentStatus.REJECTED;
   }
 
   payment(paymentId: string): GatewayPayment | undefined {

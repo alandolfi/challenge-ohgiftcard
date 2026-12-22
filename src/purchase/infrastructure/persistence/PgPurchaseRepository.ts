@@ -27,7 +27,7 @@ export class PgPurchaseRepository implements PurchaseRepository {
     const { rows } = await this.db.query(
       `INSERT INTO purchases
          (user_id, event_id, sector_id, quantity, amount_cents, status, idempotency_key, request_hash, expires_at, created_at)
-       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $6, $7, $8, $9)
+       VALUES ($1, $2, $3, $4, $5, '${PurchaseStatus.RESERVED}', $6, $7, $8, $9)
        ON CONFLICT DO NOTHING
        RETURNING ${COLUMNS}`,
       [p.userId, p.eventId, p.sectorId, p.quantity, p.amountCents, p.idempotencyKey, p.requestHash, p.expiresAt, p.createdAt],
@@ -46,7 +46,7 @@ export class PgPurchaseRepository implements PurchaseRepository {
   async findActive(userId: string, eventId: string): Promise<Purchase | null> {
     const { rows } = await this.db.query(
       `SELECT ${COLUMNS} FROM purchases
-        WHERE user_id = $1 AND event_id = $2 AND status IN ('RESERVED','PAYMENT_PENDING')`,
+        WHERE user_id = $1 AND event_id = $2 AND status IN ('${PurchaseStatus.RESERVED}','${PurchaseStatus.PAYMENT_PENDING}')`,
       [userId, eventId],
     );
     return rows[0] ? toPurchase(rows[0]) : null;
@@ -86,7 +86,7 @@ export class PgPurchaseRepository implements PurchaseRepository {
     return rowCount === 1;
   }
 
-  async findDueForExpiration(status: 'RESERVED' | 'PAYMENT_PENDING', now: Date, limit: number): Promise<Purchase[]> {
+  async findDueForExpiration(status: PurchaseStatus.RESERVED | PurchaseStatus.PAYMENT_PENDING, now: Date, limit: number): Promise<Purchase[]> {
     const { rows } = await this.db.query(
       `SELECT ${COLUMNS} FROM purchases
         WHERE status = $1 AND expires_at <= $2
@@ -100,7 +100,7 @@ export class PgPurchaseRepository implements PurchaseRepository {
 
   async expire(id: string, from: PurchaseStatus, now: Date): Promise<boolean> {
     const { rowCount } = await this.db.query(
-      `UPDATE purchases SET status = 'EXPIRED', updated_at = now()
+      `UPDATE purchases SET status = '${PurchaseStatus.EXPIRED}', updated_at = now()
         WHERE id = $1 AND status = $2 AND expires_at <= $3`,
       [id, from, now],
     );
@@ -110,7 +110,7 @@ export class PgPurchaseRepository implements PurchaseRepository {
   async findReconcilable(since: Date, limit: number): Promise<Purchase[]> {
     const { rows } = await this.db.query(
       `SELECT ${COLUMNS} FROM purchases p
-        WHERE p.status IN ('PAYMENT_PENDING','EXPIRED') AND p.created_at >= $1
+        WHERE p.status IN ('${PurchaseStatus.PAYMENT_PENDING}','${PurchaseStatus.EXPIRED}') AND p.created_at >= $1
           AND (p.payment_started_at IS NOT NULL
                OR EXISTS (SELECT 1 FROM payments pm WHERE pm.purchase_id = p.id))
         ORDER BY p.last_reconciled_at NULLS FIRST, p.created_at, p.id
@@ -129,13 +129,13 @@ export class PgPurchaseRepository implements PurchaseRepository {
     // created_at + max_hold_minutes (plan §4, S12).
     const { rows } = await this.db.query(
       `UPDATE purchases p
-          SET status = 'PAYMENT_PENDING',
+          SET status = '${PurchaseStatus.PAYMENT_PENDING}',
               expires_at = p.created_at + make_interval(mins => e.max_hold_minutes),
               payment_attempt_until = $3,
               payment_started_at = $2,
               updated_at = now()
          FROM events e
-        WHERE p.id = $1 AND p.status = 'RESERVED' AND p.expires_at > $2 AND e.id = p.event_id
+        WHERE p.id = $1 AND p.status = '${PurchaseStatus.RESERVED}' AND p.expires_at > $2 AND e.id = p.event_id
         RETURNING ${COLUMNS.split(', ').map((c) => `p.${c}`).join(', ')}`,
       [id, now, leaseUntil],
     );
@@ -145,7 +145,7 @@ export class PgPurchaseRepository implements PurchaseRepository {
   async acquirePaymentAttempt(id: string, now: Date, leaseUntil: Date): Promise<boolean> {
     const { rowCount } = await this.db.query(
       `UPDATE purchases SET payment_attempt_until = $3, updated_at = now()
-        WHERE id = $1 AND status = 'PAYMENT_PENDING' AND expires_at > $2
+        WHERE id = $1 AND status = '${PurchaseStatus.PAYMENT_PENDING}' AND expires_at > $2
           AND (payment_attempt_until IS NULL OR payment_attempt_until <= $2)`,
       [id, now, leaseUntil],
     );

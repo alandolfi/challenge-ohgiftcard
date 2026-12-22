@@ -1,13 +1,19 @@
 import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
-import { assertTransition, Purchase } from 'src/purchase/domain/Purchase';
+import { assertTransition, Purchase, PurchaseStatus } from 'src/purchase/domain/Purchase';
 import { PurchaseJobsConfig } from 'src/purchase/application/shared/PurchaseJobsConfig';
-import { AlertNotifier } from 'src/shared/domain/AlertNotifier';
-import { PurchaseAlert } from 'src/purchase/domain/PurchaseAlert';
+import { AlertNotifier, AlertSeverity } from 'src/shared/domain/AlertNotifier';
+import { PurchaseAlert, PurchaseAlertCode } from 'src/purchase/domain/PurchaseAlert';
 import { Clock } from 'src/shared/domain/Clock';
-import { Payment } from 'src/purchase/domain/Payment';
+import { Payment, PaymentStatus } from 'src/purchase/domain/Payment';
 import { PaymentGateway } from 'src/purchase/domain/PaymentGateway';
-import { ClaimedOutboxMessage } from 'src/purchase/domain/OutboxRepository';
-import { IssuanceLookup, IssueTicketsRequest, TicketIssuer, TicketIssuerError } from 'src/purchase/domain/TicketIssuer';
+import { ClaimedOutboxMessage, OutboxMessageType } from 'src/purchase/domain/OutboxRepository';
+import {
+  IssuanceFailureKind,
+  IssuanceLookup,
+  IssueTicketsRequest,
+  TicketIssuer,
+  TicketIssuerError,
+} from 'src/purchase/domain/TicketIssuer';
 import { TransactionalRepositories, UnitOfWork } from 'src/purchase/domain/UnitOfWork';
 import { backoffDelayMs } from 'src/purchase/application/shared/Backoff';
 import { ProcessOutboxCommand, ProcessOutboxResult } from './ProcessOutboxCommand';
@@ -71,7 +77,7 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
         continue;
       }
       const outcome =
-        message.type === 'ISSUE_TICKETS' ? await this.issueTickets(message) : await this.refundPayment(message);
+        message.type === OutboxMessageType.ISSUE_TICKETS ? await this.issueTickets(message) : await this.refundPayment(message);
       result[outcome.recorded].push(message.id);
       for (const alert of outcome.alerts) await this.alerts.notify(alert);
     }
@@ -84,7 +90,7 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
     const purchase = m.purchaseId ? await this.uow.repos.purchases.findById(m.purchaseId) : null;
     // Nada que emitir (ya emitida, o la compra salió de PAID por otra vía).
     if (!purchase) return this.skip(m, 'purchase missing');
-    if (purchase.status !== 'PAID') return this.skip(m, `purchase ${purchase.status}`);
+    if (purchase.status !== PurchaseStatus.PAID) return this.skip(m, `purchase ${purchase.status}`);
 
     try {
       await this.issuer.issue(toIssueRequest(purchase));
@@ -124,9 +130,9 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
     if (!(await this.renewLease(m))) return { recorded: 'stale', alerts: [] };
 
     switch (await this.lookupIssuance(purchase)) {
-      case 'ISSUED':
+      case IssuanceLookup.ISSUED:
         return this.markIssued(m, purchase);
-      case 'NOT_ISSUED':
+      case IssuanceLookup.NOT_ISSUED:
         return this.refundNotIssued(m, purchase, failure);
       default:
         return this.reviewUnknownIssuance(m, purchase, failure);
@@ -137,15 +143,15 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
     try {
       return await this.issuer.findByIdempotencyKey(purchase.id);
     } catch {
-      return 'UNKNOWN';
+      return IssuanceLookup.UNKNOWN;
     }
   }
 
   private markIssued(m: ClaimedOutboxMessage, purchase: Purchase): Promise<Outcome> {
     return this.record(async (repos) => {
       if (!(await repos.outbox.markDone(m.id, m.leaseToken))) return 'stale';
-      assertTransition('PAID', 'ISSUED');
-      await repos.purchases.transition(purchase.id, 'PAID', 'ISSUED');
+      assertTransition(PurchaseStatus.PAID, PurchaseStatus.ISSUED);
+      await repos.purchases.transition(purchase.id, PurchaseStatus.PAID, PurchaseStatus.ISSUED);
       return 'done';
     });
   }
@@ -162,8 +168,8 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
 
     if (outcome.recorded === 'done' && refundedPaymentId) {
       outcome.alerts.push({
-        severity: 'warning',
-        code: 'ISSUANCE_REFUNDED',
+        severity: AlertSeverity.WARNING,
+        code: PurchaseAlertCode.ISSUANCE_REFUNDED,
         purchaseId: purchase.id,
         paymentId: refundedPaymentId,
         detail: `Emisión no confirmada tras ${this.config.issuanceDeadlineHours} h; no emitida según el servicio QR: se reembolsa y se libera el stock`,
@@ -201,7 +207,7 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
   private async refundPayment(m: ClaimedOutboxMessage): Promise<Outcome> {
     const payment = m.paymentId ? await this.uow.repos.payments.findById(m.paymentId) : null;
     if (!payment) return this.skip(m, 'payment missing');
-    if (payment.status !== 'REFUND_PENDING') return this.skip(m, `payment ${payment.status}`);
+    if (payment.status !== PaymentStatus.REFUND_PENDING) return this.skip(m, `payment ${payment.status}`);
 
     try {
       await this.gateway.refund(payment.paymentId); // idempotente en la pasarela (plan §13)
@@ -223,8 +229,8 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
     // Una sola alerta por cruce del umbral: los intentos solo crecen, así que pasa una vez.
     if (attempts === this.config.refundAlertAfterAttempts + 1) {
       outcome.alerts.push({
-        severity: 'critical',
-        code: 'REFUND_RETRYING',
+        severity: AlertSeverity.CRITICAL,
+        code: PurchaseAlertCode.REFUND_RETRYING,
         purchaseId: payment.purchaseId ?? undefined,
         paymentId: payment.paymentId,
         detail: `El reembolso falló ${attempts} veces (${lastError}); se sigue reintentando`,
@@ -237,9 +243,9 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
     return this.record(async (repos) => {
       if (!(await repos.outbox.markDone(m.id, m.leaseToken))) return 'stale';
       // payments es la fuente de verdad del dinero; la compra acompaña en la misma transacción.
-      await repos.payments.transition(payment.paymentId, ['REFUND_PENDING'], 'REFUNDED');
+      await repos.payments.transition(payment.paymentId, [PaymentStatus.REFUND_PENDING], PaymentStatus.REFUNDED);
       if (payment.won && payment.purchaseId) {
-        await repos.purchases.transition(payment.purchaseId, 'REFUND_PENDING', 'REFUNDED');
+        await repos.purchases.transition(payment.purchaseId, PurchaseStatus.REFUND_PENDING, PurchaseStatus.REFUNDED);
       }
       return 'done';
     });
@@ -286,17 +292,17 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
 async function refundUnissued(repos: TransactionalRepositories, purchaseId: string, now: Date): Promise<string | undefined> {
   // Bloquea la fila: serializa con un pago extra que se esté aplicando a la misma compra.
   const purchase = await repos.purchases.findByIdForUpdate(purchaseId);
-  if (!purchase || purchase.status !== 'PAID') return undefined;
-  assertTransition('PAID', 'REFUND_PENDING');
-  if (!(await repos.purchases.transition(purchase.id, 'PAID', 'REFUND_PENDING'))) {
+  if (!purchase || purchase.status !== PurchaseStatus.PAID) return undefined;
+  assertTransition(PurchaseStatus.PAID, PurchaseStatus.REFUND_PENDING);
+  if (!(await repos.purchases.transition(purchase.id, PurchaseStatus.PAID, PurchaseStatus.REFUND_PENDING))) {
     throw new Error(`Purchase ${purchase.id} changed while locked`);
   }
   await repos.sectors.release(purchase.sectorId, purchase.quantity);
-  const winner = (await repos.payments.findByPurchase(purchase.id)).find((p) => p.status === 'APPROVED');
+  const winner = (await repos.payments.findByPurchase(purchase.id)).find((p) => p.status === PaymentStatus.APPROVED);
   if (!winner) throw new Error(`PAID purchase ${purchase.id} has no APPROVED payment`);
-  await repos.payments.transition(winner.paymentId, ['APPROVED'], 'REFUND_PENDING');
+  await repos.payments.transition(winner.paymentId, [PaymentStatus.APPROVED], PaymentStatus.REFUND_PENDING);
   await repos.outbox.enqueue({
-    type: 'REFUND_PAYMENT',
+    type: OutboxMessageType.REFUND_PAYMENT,
     purchaseId: purchase.id,
     paymentId: winner.paymentId,
     dedupeKey: `refund:${winner.paymentId}`,
@@ -318,18 +324,18 @@ function toIssueRequest(purchase: Purchase): IssueTicketsRequest {
 
 /** Un error que el servicio no clasificó se trata como ambiguo: pudo haber emitido. */
 function toIssuanceFailure(m: ClaimedOutboxMessage, error: unknown): IssuanceFailure {
-  const kind = error instanceof TicketIssuerError ? error.kind : 'AMBIGUOUS';
+  const kind = error instanceof TicketIssuerError ? error.kind : IssuanceFailureKind.AMBIGUOUS;
   return {
     message: errorMessage(error),
-    permanent: kind === 'PERMANENT',
-    ambiguous: m.hadAmbiguousAttempt || kind === 'AMBIGUOUS',
+    permanent: kind === IssuanceFailureKind.PERMANENT,
+    ambiguous: m.hadAmbiguousAttempt || kind === IssuanceFailureKind.AMBIGUOUS,
   };
 }
 
 function needsReview(purchase: Purchase, m: ClaimedOutboxMessage, detail: string): PurchaseAlert {
   return {
-    severity: 'critical',
-    code: 'ISSUANCE_NEEDS_REVIEW',
+    severity: AlertSeverity.CRITICAL,
+    code: PurchaseAlertCode.ISSUANCE_NEEDS_REVIEW,
     purchaseId: purchase.id,
     paymentId: m.paymentId ?? undefined,
     detail,

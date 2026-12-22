@@ -13,8 +13,8 @@ import {
 import { CommandBus } from '@nestjs/cqrs';
 import { Request } from 'express';
 import { HandlePaymentWebhookCommand, HandlePaymentWebhookResult } from 'src/purchase/application/handle-payment-webhook/HandlePaymentWebhookCommand';
-import { PurchaseAlert } from 'src/purchase/domain/PurchaseAlert';
-import { AlertNotifier } from 'src/shared/domain/AlertNotifier';
+import { PurchaseAlert, PurchaseAlertCode } from 'src/purchase/domain/PurchaseAlert';
+import { AlertNotifier, AlertSeverity } from 'src/shared/domain/AlertNotifier';
 import { PaymentWebhookConfig } from 'src/purchase/infrastructure/PaymentWebhookConfig';
 import { isValidWebhookSignature } from 'src/purchase/infrastructure/webhook-signature';
 
@@ -40,8 +40,8 @@ export class PaymentWebhookController {
   ): Promise<HandlePaymentWebhookResult> {
     if (!isValidWebhookSignature(this.webhookConfig.secret, req.rawBody, signature)) {
       await this.alerts.notify({
-        severity: 'warning',
-        code: 'WEBHOOK_INVALID_SIGNATURE',
+        severity: AlertSeverity.WARNING,
+        code: PurchaseAlertCode.WEBHOOK_INVALID_SIGNATURE,
         detail: `Webhook de pagos con firma inválida desde ${req.ip ?? 'desconocido'}`,
       } satisfies PurchaseAlert);
       throw new UnauthorizedException('Firma inválida');

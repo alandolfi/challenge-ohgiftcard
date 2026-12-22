@@ -38,7 +38,7 @@ export abstract class PurchaseRepository {
    * Compras en `status` con expires_at <= now, las más viejas primero, como máximo `limit`.
    * Excluye las que tienen un intento de creación de pago en curso (lease vigente).
    */
-  abstract findDueForExpiration(status: 'RESERVED' | 'PAYMENT_PENDING', now: Date, limit: number): Promise<Purchase[]>;
+  abstract findDueForExpiration(status: PurchaseStatus.RESERVED | PurchaseStatus.PAYMENT_PENDING, now: Date, limit: number): Promise<Purchase[]>;
   /**
    * Transición condicional a EXPIRED: solo si sigue en `from` y venció (expires_at <= now).
    * false = otro proceso la movió antes (p. ej. un pago aprobado): no se libera stock.

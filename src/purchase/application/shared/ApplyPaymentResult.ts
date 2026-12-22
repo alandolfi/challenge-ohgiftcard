@@ -1,21 +1,34 @@
 import { Payment, PaymentStatus, SETTLED_PAYMENT_STATUSES, sourcesOf } from 'src/purchase/domain/Payment';
-import { assertTransition, Purchase } from 'src/purchase/domain/Purchase';
+import { assertTransition, Purchase, PurchaseStatus } from 'src/purchase/domain/Purchase';
 import { Money } from 'src/purchase/domain/value-objects/Money';
-import { PurchaseAlert } from 'src/purchase/domain/PurchaseAlert';
-import { GatewayPayment } from 'src/purchase/domain/PaymentGateway';
+import { OutboxMessageType } from 'src/purchase/domain/OutboxRepository';
+import { PurchaseAlert, PurchaseAlertCode } from 'src/purchase/domain/PurchaseAlert';
+import { GatewayPayment, GatewayPaymentStatus } from 'src/purchase/domain/PaymentGateway';
 import { TransactionalRepositories } from 'src/purchase/domain/UnitOfWork';
+import { AlertSeverity } from 'src/shared/domain/AlertNotifier';
 
-export type PaymentOutcome =
-  | 'PAID' //               el pago ganó: compra PAID + emisión encolada
-  | 'LATE_PAID' //          pago tardío con stock y límite: re-reserva + PAID
-  | 'LATE_REFUNDED' //      pago tardío sin stock o sin límite: reembolso de ese pago
-  | 'EXTRA_REFUNDED' //     la compra ya tenía su pago (o ya no admite uno): reembolso del extra
-  | 'MISMATCH_REFUNDED' //  monto o referencia inválidos: reembolso + alerta crítica
-  | 'REJECTED' //           pago rechazado: no cambia la compra
-  | 'ALREADY_APPLIED' //    duplicado: este pago ya se resolvió
-  | 'NOT_FINAL' //          la pasarela todavía no lo da por aprobado/rechazado
-  | 'ORPHAN_REFUNDED' //    aprobado con referencia que no es ninguna compra: se registra y reembolsa
-  | 'UNKNOWN_REFERENCE'; // no aprobado y la referencia no corresponde a ninguna compra
+export enum PaymentOutcome {
+  /** El pago ganó: compra PAID + emisión encolada. */
+  PAID = 'PAID',
+  /** Pago tardío con stock y límite: re-reserva + PAID. */
+  LATE_PAID = 'LATE_PAID',
+  /** Pago tardío sin stock o sin límite: reembolso de ese pago. */
+  LATE_REFUNDED = 'LATE_REFUNDED',
+  /** La compra ya tenía su pago (o ya no admite uno): reembolso del extra. */
+  EXTRA_REFUNDED = 'EXTRA_REFUNDED',
+  /** Monto o referencia inválidos: reembolso + alerta crítica. */
+  MISMATCH_REFUNDED = 'MISMATCH_REFUNDED',
+  /** Pago rechazado: no cambia la compra. */
+  REJECTED = 'REJECTED',
+  /** Duplicado: este pago ya se resolvió. */
+  ALREADY_APPLIED = 'ALREADY_APPLIED',
+  /** La pasarela todavía no lo da por aprobado/rechazado. */
+  NOT_FINAL = 'NOT_FINAL',
+  /** Aprobado con referencia que no es ninguna compra: se registra y reembolsa. */
+  ORPHAN_REFUNDED = 'ORPHAN_REFUNDED',
+  /** No aprobado y la referencia no corresponde a ninguna compra. */
+  UNKNOWN_REFERENCE = 'UNKNOWN_REFERENCE',
+}
 
 export interface ApplyPaymentResult {
   outcome: PaymentOutcome;
@@ -26,7 +39,7 @@ export interface ApplyPaymentResult {
 }
 
 /** Pagos cuyo dinero todavía no tiene destino decidido (ni ganador ni reembolso). */
-const UNSETTLED: readonly PaymentStatus[] = ['CREATED', 'REJECTED'];
+const UNSETTLED: readonly PaymentStatus[] = [PaymentStatus.CREATED, PaymentStatus.REJECTED];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -51,16 +64,16 @@ export async function applyPaymentResult(
   if (!purchase) return handleOrphanPayment(repos, gp, recorded, now);
 
   const payment = await ensurePaymentRecorded(repos, gp, purchase);
-  if (gp.status === 'REJECTED') return markRejected(repos, gp, purchase);
-  if (gp.status !== 'APPROVED') return result(gp, 'NOT_FINAL', purchase.id);
-  if (isSettled(payment)) return result(gp, 'ALREADY_APPLIED', purchase.id);
+  if (gp.status === GatewayPaymentStatus.REJECTED) return markRejected(repos, gp, purchase);
+  if (gp.status !== GatewayPaymentStatus.APPROVED) return result(gp, PaymentOutcome.NOT_FINAL, purchase.id);
+  if (isSettled(payment)) return result(gp, PaymentOutcome.ALREADY_APPLIED, purchase.id);
   if (!matchesPurchase(gp, purchase)) return refundMismatch(repos, gp, purchase, payment, now);
 
   switch (purchase.status) {
-    case 'RESERVED':
-    case 'PAYMENT_PENDING':
+    case PurchaseStatus.RESERVED:
+    case PurchaseStatus.PAYMENT_PENDING:
       return acceptPayment(repos, gp, purchase, payment, now);
-    case 'EXPIRED':
+    case PurchaseStatus.EXPIRED:
       return handleLatePayment(repos, gp, purchase, payment, now);
     default:
       // PAID, ISSUED, REFUND_PENDING, REFUNDED: la compra ya tuvo su pago ganador.
@@ -95,7 +108,7 @@ async function ensurePaymentRecorded(
     paymentId: gp.paymentId,
     purchaseId: purchase.id,
     amountCents: gp.amountCents,
-    status: 'CREATED',
+    status: PaymentStatus.CREATED,
     checkoutUrl: gp.checkoutUrl,
   });
   return (await repos.payments.findById(gp.paymentId)) as Payment;
@@ -113,21 +126,21 @@ async function handleOrphanPayment(
   recorded: Payment | null,
   now: Date,
 ): Promise<ApplyPaymentResult> {
-  if (gp.status !== 'APPROVED') return result(gp, 'UNKNOWN_REFERENCE', null);
-  if (recorded && isSettled(recorded)) return result(gp, 'ALREADY_APPLIED', null);
+  if (gp.status !== GatewayPaymentStatus.APPROVED) return result(gp, PaymentOutcome.UNKNOWN_REFERENCE, null);
+  if (recorded && isSettled(recorded)) return result(gp, PaymentOutcome.ALREADY_APPLIED, null);
 
   await repos.payments.insertIfAbsent({
     paymentId: gp.paymentId,
     purchaseId: null,
     amountCents: gp.amountCents,
-    status: 'REFUND_PENDING',
+    status: PaymentStatus.REFUND_PENDING,
     checkoutUrl: gp.checkoutUrl,
   });
   await enqueueRefund(repos, gp.paymentId, null, now);
-  return result(gp, 'ORPHAN_REFUNDED', null, [
+  return result(gp, PaymentOutcome.ORPHAN_REFUNDED, null, [
     {
-      severity: 'critical',
-      code: 'PAYMENT_MISMATCH',
+      severity: AlertSeverity.CRITICAL,
+      code: PurchaseAlertCode.PAYMENT_MISMATCH,
       paymentId: gp.paymentId,
       detail: `Pago ${gp.status} por ${gp.amountCents} con referencia desconocida "${gp.reference}": se reembolsa`,
     },
@@ -140,8 +153,8 @@ async function markRejected(
   gp: GatewayPayment,
   purchase: Purchase,
 ): Promise<ApplyPaymentResult> {
-  await repos.payments.transition(gp.paymentId, ['CREATED'], 'REJECTED');
-  return result(gp, 'REJECTED', purchase.id);
+  await repos.payments.transition(gp.paymentId, [PaymentStatus.CREATED], PaymentStatus.REJECTED);
+  return result(gp, PaymentOutcome.REJECTED, purchase.id);
 }
 
 async function refundMismatch(
@@ -152,10 +165,10 @@ async function refundMismatch(
   now: Date,
 ): Promise<ApplyPaymentResult> {
   await refund(repos, purchase, payment, now);
-  return result(gp, 'MISMATCH_REFUNDED', purchase.id, [
+  return result(gp, PaymentOutcome.MISMATCH_REFUNDED, purchase.id, [
     {
-      severity: 'critical',
-      code: 'PAYMENT_MISMATCH',
+      severity: AlertSeverity.CRITICAL,
+      code: PurchaseAlertCode.PAYMENT_MISMATCH,
       purchaseId: purchase.id,
       paymentId: payment.paymentId,
       detail: `Pago aprobado por ${gp.amountCents} con referencia "${gp.reference}"; ` +
@@ -172,7 +185,7 @@ async function acceptPayment(
   now: Date,
 ): Promise<ApplyPaymentResult> {
   await win(repos, purchase, payment, now);
-  return result(gp, 'PAID', purchase.id);
+  return result(gp, PaymentOutcome.PAID, purchase.id);
 }
 
 /** La reserva ya venció: se vuelve a reservar si se puede; si no, se devuelve la plata (S13 v2). */
@@ -185,10 +198,10 @@ async function handleLatePayment(
 ): Promise<ApplyPaymentResult> {
   if (await tryReserveAgain(repos, purchase)) {
     await win(repos, purchase, payment, now);
-    return result(gp, 'LATE_PAID', purchase.id);
+    return result(gp, PaymentOutcome.LATE_PAID, purchase.id);
   }
   await refund(repos, purchase, payment, now);
-  return result(gp, 'LATE_REFUNDED', purchase.id);
+  return result(gp, PaymentOutcome.LATE_REFUNDED, purchase.id);
 }
 
 async function refundExtraPayment(
@@ -199,7 +212,7 @@ async function refundExtraPayment(
   now: Date,
 ): Promise<ApplyPaymentResult> {
   await refund(repos, purchase, payment, now);
-  return result(gp, 'EXTRA_REFUNDED', purchase.id);
+  return result(gp, PaymentOutcome.EXTRA_REFUNDED, purchase.id);
 }
 
 // --- Reglas ---
@@ -232,16 +245,16 @@ function sameAmount(paidCents: number, expectedCents: number): boolean {
 
 /** El pago gana: compra → PAID, pago → APPROVED y emisión encolada, todo en la misma transacción. */
 async function win(repos: TransactionalRepositories, purchase: Purchase, payment: Payment, now: Date): Promise<void> {
-  assertTransition(purchase.status, 'PAID');
+  assertTransition(purchase.status, PurchaseStatus.PAID);
   // Con la fila bloqueada, perder alguna de estas transiciones indica un bug: abortar todo.
-  if (!(await repos.purchases.transition(purchase.id, purchase.status, 'PAID'))) {
+  if (!(await repos.purchases.transition(purchase.id, purchase.status, PurchaseStatus.PAID))) {
     throw new Error(`Purchase ${purchase.id} changed while locked`);
   }
-  if (!(await repos.payments.transition(payment.paymentId, sourcesOf('APPROVED'), 'APPROVED'))) {
+  if (!(await repos.payments.transition(payment.paymentId, sourcesOf(PaymentStatus.APPROVED), PaymentStatus.APPROVED))) {
     throw new Error(`Payment ${payment.paymentId} changed while its purchase was locked`);
   }
   await repos.outbox.enqueue({
-    type: 'ISSUE_TICKETS',
+    type: OutboxMessageType.ISSUE_TICKETS,
     purchaseId: purchase.id,
     paymentId: payment.paymentId,
     dedupeKey: `issue:${purchase.id}`,
@@ -251,7 +264,7 @@ async function win(repos: TransactionalRepositories, purchase: Purchase, payment
 
 /** Solo el PAGO pasa a REFUND_PENDING; la compra conserva su estado (plan §5). */
 async function refund(repos: TransactionalRepositories, purchase: Purchase, payment: Payment, now: Date): Promise<void> {
-  await repos.payments.transition(payment.paymentId, UNSETTLED, 'REFUND_PENDING');
+  await repos.payments.transition(payment.paymentId, UNSETTLED, PaymentStatus.REFUND_PENDING);
   await enqueueRefund(repos, payment.paymentId, purchase.id, now);
 }
 
@@ -262,7 +275,7 @@ async function enqueueRefund(
   now: Date,
 ): Promise<void> {
   await repos.outbox.enqueue({
-    type: 'REFUND_PAYMENT',
+    type: OutboxMessageType.REFUND_PAYMENT,
     purchaseId,
     paymentId,
     dedupeKey: `refund:${paymentId}`,

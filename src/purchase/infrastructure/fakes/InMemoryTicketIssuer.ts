@@ -1,5 +1,6 @@
 import {
   classifyIssuerHttpStatus,
+  IssuanceFailureKind,
   IssuanceLookup,
   IssueTicketsRequest,
   TicketIssuer,
@@ -87,9 +88,9 @@ export class InMemoryTicketIssuer implements TicketIssuer {
     }
     if (response === 'timeout-after-issue') {
       this.issued.add(request.idempotencyKey);
-      throw new TicketIssuerError('AMBIGUOUS', 'ticket issuer timeout');
+      throw new TicketIssuerError(IssuanceFailureKind.AMBIGUOUS, 'ticket issuer timeout');
     }
-    if (response === 'timeout') throw new TicketIssuerError('AMBIGUOUS', 'ticket issuer timeout');
+    if (response === 'timeout') throw new TicketIssuerError(IssuanceFailureKind.AMBIGUOUS, 'ticket issuer timeout');
     throw new TicketIssuerError(classifyIssuerHttpStatus(response.status), `ticket issuer HTTP ${response.status}`, response.status);
   }
 
@@ -97,6 +98,6 @@ export class InMemoryTicketIssuer implements TicketIssuer {
     this.lookupCalls++;
     if (this.lookup === 'error') throw new Error('ticket issuer lookup unavailable');
     if (this.lookup !== 'auto') return this.lookup;
-    return this.issued.has(idempotencyKey) ? 'ISSUED' : 'NOT_ISSUED';
+    return this.issued.has(idempotencyKey) ? IssuanceLookup.ISSUED : IssuanceLookup.NOT_ISSUED;
   }
 }
