@@ -38,7 +38,7 @@ Orden según plan §17.
 - [x] T6 (S2, S6, S14, S18, S19) Outbox + emisión + reembolso + alertas, test 8 — inline — commit: b27d142
 - [x] T7 (S3, S7, S8, S10, S17) Completar ADRs, documento de diseño y README con supuestos y limitaciones — inline — commit: f38539d, d6aaaf3, 5e4fd1b
 - [x] T8 (S24) Refactor liviano de estructura estilo del proyecto de referencia, sin cambio de comportamiento — worker — commit: d5b85bd
-- [ ] T9 (S2, S14) Renovar el lease de cada mensaje del outbox antes de su llamada externa (batch lento → reembolsado y emitido) — inline — Risk: item 4 — commit: pendiente
+- [x] T9 (S2, S14) Renovar el lease de cada mensaje del outbox antes de su llamada externa (batch lento → reembolsado y emitido) — inline — Risk: item 4 — commit: af9e7ab
 
 ## Log
 - L1 Usuario: "@"Challenge técnico — Software Engineer 2 Fullstack.html" empezemos a pensas esta solucion quey hacer foco en lo que tenemos que entregar."
