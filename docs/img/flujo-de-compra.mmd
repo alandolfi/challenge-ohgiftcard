@@ -1,0 +1,22 @@
+sequenceDiagram
+  participant U as Persona (front)
+  participant API
+  participant DB as Postgres
+  participant PG as Pasarela
+  participant J as Jobs (expirador /<br/>reconciliador / outbox)
+  participant QR as Servicio QR
+  U->>API: POST /purchases <br/>(x-user-id, Idempotency-Key)
+  API->>DB: chequeo previo sin lock, luego<br/>TX: INSERT RESERVED + límite<br/>+ UPDATE available>=n
+  U->>API: POST /purchases/:id/payment
+  API->>DB: RESERVED→PAYMENT_PENDING<br/>(claim + lease 30 s)
+  API->>PG: createPayment(monto del servidor,<br/>reference=purchaseId)
+  API->>DB: payments CREATED
+  U->>PG: paga (redirect de vuelta: no confirma nada)
+  PG->>API: POST /webhooks/payments (x-signature HMAC)
+  API->>PG: getPayment(id) — re-consulta
+  API->>DB: TX: inbox + PAID<br/>+ payment APPROVED<br/>+ outbox ISSUE_TICKETS
+  J->>PG: findByReference<br/>(si el webhook no llega<br/>o la ventana vence)
+  J->>DB: TX: aplica el pago (misma función que<br/>el webhook) o EXPIRED + libera stock
+  J->>DB: claim outbox (SKIP LOCKED + lease_token)
+  J->>QR: issue(<br/>idempotencyKey=purchaseId)
+  J->>DB: PAID→ISSUED
