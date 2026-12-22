@@ -24,7 +24,10 @@ interface Outcome {
  *
  *  1. Toma mensajes vencidos con lease (`FOR UPDATE SKIP LOCKED` + `locked_until` + token), en una
  *     sentencia autocommit: no queda ninguna transacción abierta.
- *  2. Ejecuta el efecto externo FUERA de toda transacción (servicio QR o pasarela).
+ *  2. Antes de cada llamada externa renueva el lease de ESE mensaje (now + lease) con su token: el
+ *     lease del claim cubre todo el batch y, si el servicio está lento, vence antes de llegar a los
+ *     últimos. Si el token ya no es propio, el mensaje se descarta sin llamar a nada.
+ *     Ejecuta el efecto externo FUERA de toda transacción (servicio QR o pasarela).
  *  3. Registra el resultado en UNA transacción cuyo primer paso es la actualización condicional del
  *     mensaje por su token: si el lease venció y otro worker lo reclamó, no se aplica nada.
  *
@@ -50,12 +53,15 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
 
   async execute(cmd: ProcessOutboxCommand): Promise<ProcessOutboxResult> {
     const now = this.clock.now();
-    const leaseUntil = new Date(now.getTime() + this.config.outboxLeaseSeconds * 1_000);
     const limit = cmd.batchSize ?? this.config.outboxBatchSize;
-    const claimed = await this.uow.repos.outbox.claimDue(now, leaseUntil, limit);
+    const claimed = await this.uow.repos.outbox.claimDue(now, this.leaseUntil(), limit);
     const result: ProcessOutboxResult = { claimed: claimed.map((m) => m.id), done: [], retried: [], failed: [], stale: [] };
 
     for (const message of claimed) {
+      if (!(await this.renewLease(message))) {
+        result.stale.push(message.id);
+        continue;
+      }
       const outcome =
         message.type === 'ISSUE_TICKETS' ? await this.issueTickets(message) : await this.refundPayment(message);
       result[outcome.recorded].push(message.id);
@@ -113,6 +119,7 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
 
   /** Plazo agotado: solo una no-emisión CONFIRMADA habilita el reembolso (plan §6, S14). */
   private async resolveDeadline(m: ClaimedOutboxMessage, purchase: Purchase, lastError: string, ambiguous: boolean): Promise<Outcome> {
+    if (!(await this.renewLease(m))) return { recorded: 'stale', alerts: [] };
     let lookup: IssuanceLookup;
     try {
       lookup = await this.issuer.findByIdempotencyKey(purchase.id);
@@ -213,6 +220,15 @@ export class ProcessOutboxHandler implements ICommandHandler<ProcessOutboxComman
     const recorded = await this.uow.run(work);
     // Un resultado descartado (lease ajeno) no alerta: lo hace quien sí lo registró.
     return { recorded, alerts: recorded === 'stale' ? [] : alerts };
+  }
+
+  private leaseUntil(): Date {
+    return new Date(this.clock.now().getTime() + this.config.outboxLeaseSeconds * 1_000);
+  }
+
+  /** Lease fresco para la próxima llamada externa; false = el mensaje ya no es de este worker. */
+  private renewLease(m: ClaimedOutboxMessage): Promise<boolean> {
+    return this.uow.repos.outbox.renewLease(m.id, m.leaseToken, this.leaseUntil());
   }
 
   private backoff(attempt: number): number {

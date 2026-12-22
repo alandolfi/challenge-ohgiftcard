@@ -391,6 +391,65 @@ describe('ProcessOutbox (emisión, reembolsos, alertas)', () => {
     expect(app.issuer.issuedKeys()).toEqual([purchaseId]); // idempotente del lado del servicio QR
   });
 
+  it('each message gets a fresh lease before its external call: a slow batch never lets another worker refund what it is issuing', async () => {
+    const { sectorId } = await db.seedEvent({ capacity: 10 });
+    const alice = await paidPurchase('alice', sectorId, 1);
+    const bob = await paidPurchase('bob', sectorId, 1);
+    app.issuer.always({ status: 503 });
+    await processOutbox(); // ambos reintentan
+    app.clock.advanceMinutes(6 * 60); // ambos llegan al plazo de emisión
+    app.issuer.always('ok');
+    const aliceCall = app.issuer.holdNext(); // el servicio QR está lento
+    const bobCall = app.issuer.holdNext('ok');
+
+    const first = processOutbox(); // worker A toma [alice, bob] en un batch
+    await aliceCall.started;
+    app.clock.advanceSeconds(LEASE_MS / 1000 + 1); // el lease del batch vence durante alice
+    aliceCall.release();
+    await bobCall.started; // A ya está emitiendo bob
+
+    app.issuer.respondWith({ status: 503 });
+    const second = await processOutbox(); // worker B
+
+    expect(second.claimed).toEqual([]); // bob tiene lease vigente: B no lo toma ni lo reembolsa
+    expect(app.issuer.lookupCalls).toBe(0);
+    bobCall.release();
+    const late = await first;
+
+    expect(late.done).toHaveLength(2);
+    expect(late.stale).toEqual([]);
+    expect(app.issuer.issuedKeys().sort()).toEqual([alice.purchaseId, bob.purchaseId].sort());
+    expect((await db.purchase(alice.purchaseId)).status).toBe('ISSUED');
+    expect((await db.purchase(bob.purchaseId)).status).toBe('ISSUED');
+    expect(await paymentStatuses(bob.purchaseId)).toEqual(['APPROVED']);
+    expect(await msg('REFUND_PAYMENT')).toBeUndefined();
+    expect(await db.available(sectorId)).toBe(8);
+    expect(app.alerts.sent).toEqual([]);
+  });
+
+  it('at the deadline, a worker that lost the message during a slow call skips the issuance lookup', async () => {
+    const { sectorId } = await db.seedEvent({ capacity: 10 });
+    const { purchaseId } = await paidPurchase('alice', sectorId, 1);
+    app.issuer.always({ status: 503 });
+    await processOutbox();
+    app.clock.advanceMinutes(6 * 60); // plazo de emisión
+    const slowCall = app.issuer.holdNext({ status: 503 });
+
+    const first = processOutbox();
+    await slowCall.started;
+    app.clock.advanceSeconds(LEASE_MS / 1000 + 1);
+    app.issuer.respondWith('ok');
+    expect((await processOutbox()).done).toHaveLength(1); // B lo reclama y emite
+    slowCall.release();
+    const late = await first;
+
+    expect(late.stale).toHaveLength(1);
+    expect(app.issuer.lookupCalls).toBe(0); // A no consulta ni decide nada con un lease ajeno
+    expect((await db.purchase(purchaseId)).status).toBe('ISSUED');
+    expect(await msg('REFUND_PAYMENT')).toBeUndefined();
+    expect(app.alerts.sent).toEqual([]);
+  });
+
   it('a late failure of a reclaimed message does not overwrite the completed result', async () => {
     const { sectorId } = await db.seedEvent({ capacity: 10 });
     const { purchaseId } = await paidPurchase('alice', sectorId, 1);

@@ -43,6 +43,12 @@ export abstract class OutboxRepository {
    * sentencia: dos workers nunca toman el mismo mensaje mientras el lease siga vigente.
    */
   abstract claimDue(now: Date, leaseUntil: Date, limit: number): Promise<ClaimedOutboxMessage[]>;
+  /**
+   * Extiende el lease hasta `leaseUntil` si el token sigue siendo el vigente. Se llama justo antes de
+   * cada llamada externa: el lease del claim cubre todo el batch y, con un servicio lento, puede vencer
+   * antes de llegar a un mensaje. false = otro worker ya lo reclamó (o terminó): no llamar a nada.
+   */
+  abstract renewLease(id: string, leaseToken: string, leaseUntil: Date): Promise<boolean>;
   abstract markDone(id: string, leaseToken: string, note?: string): Promise<boolean>;
   abstract markFailed(id: string, leaseToken: string, lastError: string, ambiguous: boolean): Promise<boolean>;
   /** Devuelve los intentos acumulados tras registrar este, o null si el lease ya no era propio. */
