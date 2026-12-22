@@ -69,17 +69,28 @@ export async function applyPaymentResult(
   if (isSettled(payment)) return result(gp, PaymentOutcome.ALREADY_APPLIED, purchase.id);
   if (!matchesPurchase(gp, purchase)) return refundMismatch(repos, gp, purchase, payment, now);
 
-  switch (purchase.status) {
-    case PurchaseStatus.RESERVED:
-    case PurchaseStatus.PAYMENT_PENDING:
-      return acceptPayment(repos, gp, purchase, payment, now);
-    case PurchaseStatus.EXPIRED:
-      return handleLatePayment(repos, gp, purchase, payment, now);
-    default:
-      // PAID, ISSUED, REFUND_PENDING, REFUNDED: la compra ya tuvo su pago ganador.
-      return refundExtraPayment(repos, gp, purchase, payment, now);
-  }
+  return HANDLER_BY_STATUS[purchase.status](repos, gp, purchase, payment, now);
 }
+
+type ApprovedPaymentHandler = (
+  repos: TransactionalRepositories,
+  gp: GatewayPayment,
+  purchase: Purchase,
+  payment: Payment,
+  now: Date,
+) => Promise<ApplyPaymentResult>;
+
+/** Qué hacer con un pago aprobado según el estado de la compra. Un estado sin entrada no compila. */
+const HANDLER_BY_STATUS: Record<PurchaseStatus, ApprovedPaymentHandler> = {
+  [PurchaseStatus.RESERVED]: acceptPayment,
+  [PurchaseStatus.PAYMENT_PENDING]: acceptPayment,
+  [PurchaseStatus.EXPIRED]: handleLatePayment,
+  // La compra ya tuvo su pago ganador.
+  [PurchaseStatus.PAID]: refundExtraPayment,
+  [PurchaseStatus.ISSUED]: refundExtraPayment,
+  [PurchaseStatus.REFUND_PENDING]: refundExtraPayment,
+  [PurchaseStatus.REFUNDED]: refundExtraPayment,
+};
 
 // --- Encontrar la compra y registrar el pago ---
 
