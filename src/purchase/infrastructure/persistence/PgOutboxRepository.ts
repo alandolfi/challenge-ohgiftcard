@@ -51,6 +51,12 @@ export class PgOutboxRepository implements OutboxRepository {
     return rows.map(toClaimed).sort((a, b) => Number(a.id) - Number(b.id));
   }
 
+  async renewLease(id: string, leaseToken: string, leaseUntil: Date): Promise<boolean> {
+    // Mismo token = nadie lo reclamó (claimDue siempre genera uno nuevo), aunque el lease ya haya vencido.
+    const { rowCount } = await this.db.query(`UPDATE outbox SET locked_until = $3 WHERE ${OWNED}`, [id, leaseToken, leaseUntil]);
+    return rowCount === 1;
+  }
+
   async markDone(id: string, leaseToken: string, note?: string): Promise<boolean> {
     const { rowCount } = await this.db.query(
       `UPDATE outbox SET status = 'DONE', attempts = attempts + 1, locked_until = NULL, lease_token = NULL,

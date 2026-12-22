@@ -19,9 +19,9 @@ sequenceDiagram
   participant J as Jobs (expirador / reconciliador / outbox)
   participant QR as Servicio QR
   U->>API: POST /purchases (x-user-id, Idempotency-Key)
-  API->>DB: chequeo previo sin lock; TX: INSERT RESERVED + límite + UPDATE available>=n
+  API->>DB: chequeo previo sin lock&#59; TX: INSERT RESERVED + límite + UPDATE available>=n
   U->>API: POST /purchases/:id/payment
-  API->>DB: RESERVED→PAYMENT_PENDING (claim + lease 30 s)
+  API->>DB: RESERVED (claim + lease 30 s)
   API->>PG: createPayment(monto del servidor, reference=purchaseId)
   API->>DB: payments CREATED
   U->>PG: paga (redirect de vuelta: no confirma nada)
@@ -82,7 +82,7 @@ Disparadores: requests (reserva, inicio de pago), webhook, expirador, reconcilia
 
 **Calibración de timeouts (a respetar al conectar adaptadores reales):**
 - El timeout del adaptador de la pasarela debe ser **menor que el lease de creación de pago (30 s)**; si no, otro intento podría crear un segundo pago mientras el primero sigue en vuelo (quedaría cubierto por el reembolso de pagos extra, pero se cobraría dos veces temporalmente).
-- El lease del outbox (`OUTBOX_LEASE_SECONDS`, 120 s) debe **superar el timeout de las llamadas al servicio QR y a la pasarela**; si no, otro worker reclama el mensaje en paralelo (seguro por idempotencia, pero gasta llamadas).
+- El lease del outbox (`OUTBOX_LEASE_SECONDS`, 120 s) debe **superar el timeout de cada llamada al servicio QR y a la pasarela**; si no, otro worker reclama el mensaje en paralelo. El worker renueva el lease de cada mensaje (con su `lease_token`) justo antes de cada llamada externa, así que el lease cubre **una** llamada y no el batch entero: un batch lento ya no deja vencer el lease de los últimos mensajes antes de llamar por ellos (si el token ya no es propio, el mensaje se descarta sin llamar).
 
 ## 5. Seguridad y abuso
 
@@ -127,6 +127,6 @@ Nota: una cantidad mayor al límite por cuenta en un solo pedido devuelve **400 
 4. Acaparamiento en loop (re-reservar cada 10 min) y multi-cuenta: dependen de controles documentados, no implementados.
 5. Reembolso que nunca se completa: alerta crítica e intervención manual.
 6. Fila caliente no medida bajo carga real; indirección de `@nestjs/cqrs` asumida ([ADR 0006](adr/0006-cqrs-liviano.md)).
-7. **Emisión que supera el lease del outbox:** si una llamada al servicio QR dura más que `OUTBOX_LEASE_SECONDS`, otro worker puede llegar al plazo, recibir `NOT_ISSUED` en la consulta y reembolsar mientras la primera llamada termina emitiendo: entradas emitidas **y** dinero devuelto. Mitigación por contrato: los adaptadores HTTP reales deben cortar la llamada (AbortController) estrictamente antes del lease. Evolución: que la consulta final espere un lease completo desde el último claim, o que el servicio QR permita anular por clave de idempotencia.
+7. **Emisión que supera el lease del outbox:** el lease se renueva antes de cada llamada, así que el riesgo queda acotado a una sola llamada lenta, no a la suma del batch. Aun así, si una llamada al servicio QR dura más que `OUTBOX_LEASE_SECONDS`, otro worker puede llegar al plazo, recibir `NOT_ISSUED` en la consulta y reembolsar mientras la primera llamada termina emitiendo: entradas emitidas **y** dinero devuelto. Mitigación por contrato: los adaptadores HTTP reales deben cortar la llamada (AbortController) estrictamente antes del lease. Evolución: que la consulta final espere un lease completo desde el último claim, o que el servicio QR permita anular por clave de idempotencia.
 8. El jitter se aplica antes del tope de 5 min, así que los reintentos que llegan al tope no tienen jitter y pueden sincronizarse.
 9. Si la transacción de un mensaje falla, se aborta el resto del batch; los mensajes ya reclamados esperan a que venza su lease (sin corrupción, solo demora).

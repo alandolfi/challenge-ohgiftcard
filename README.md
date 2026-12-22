@@ -69,7 +69,7 @@ Todas opcionales salvo `PAYMENT_WEBHOOK_SECRET` en producción. Los enteros inv�
 | `RECONCILER_WINDOW_HOURS` | `24` | Antigüedad máxima de las compras que mira (pagos más viejos sin webhook quedan fuera) |
 | `OUTBOX_INTERVAL_MS` | `5000` | Cada cuánto corre el worker de outbox |
 | `OUTBOX_BATCH_SIZE` | `50` | Mensajes por corrida |
-| `OUTBOX_LEASE_SECONDS` | `120` | Lease de un mensaje tomado; debe superar el timeout de las llamadas al servicio QR y a la pasarela |
+| `OUTBOX_LEASE_SECONDS` | `120` | Lease de un mensaje tomado, renovado antes de cada llamada externa; debe superar el timeout de cada llamada al servicio QR y a la pasarela |
 | `OUTBOX_BASE_BACKOFF_SECONDS` | `5` | Primer backoff (se duplica, jitter ±20 %) |
 | `OUTBOX_MAX_BACKOFF_SECONDS` | `300` | Tope entre intentos |
 | `ISSUANCE_DEADLINE_HOURS` | `6` | Plazo de reintento de la emisión |
