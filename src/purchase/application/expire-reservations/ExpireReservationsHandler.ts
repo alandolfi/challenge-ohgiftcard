@@ -9,6 +9,12 @@ import { TransactionalRepositories, UnitOfWork } from 'src/purchase/domain/UnitO
 import { applyFoundPayments, finalPayments } from 'src/purchase/application/shared/ApplyFoundPayments';
 import { ExpireReservationsCommand, ExpireReservationsResult } from './ExpireReservationsCommand';
 
+interface Settlement {
+  kind: 'paid' | 'expired' | 'unchanged';
+  /** Alertas a emitir DESPUÉS del commit (son llamadas externas). */
+  alerts: PurchaseAlert[];
+}
+
 /**
  * Expirador (plan §5). Por corrida procesa, en lotes acotados y de a una compra por transacción:
  *
@@ -38,7 +44,7 @@ export class ExpireReservationsHandler implements ICommandHandler<ExpireReservat
     const { purchases } = this.uow.repos;
 
     for (const purchase of await purchases.findDueForExpiration('RESERVED', now, limit)) {
-      if (await this.uow.run((repos) => expireAndRelease(repos, purchase, now))) result.expired.push(purchase.id);
+      await this.expire(purchase, now, result);
     }
 
     for (const purchase of await purchases.findDueForExpiration('PAYMENT_PENDING', now, limit)) {
@@ -47,37 +53,58 @@ export class ExpireReservationsHandler implements ICommandHandler<ExpireReservat
     return result;
   }
 
+  private async expire(purchase: Purchase, now: Date, result: ExpireReservationsResult): Promise<void> {
+    if (await this.uow.run((repos) => expireAndRelease(repos, purchase, now))) result.expired.push(purchase.id);
+  }
+
+  /** Venció con el pago iniciado: antes de liberar el stock se pregunta si pagó. */
   private async settlePending(purchase: Purchase, now: Date, result: ExpireReservationsResult): Promise<void> {
-    let found: GatewayPayment[];
+    const found = await this.findGatewayPayments(purchase);
+    if (!found) return this.handleGatewayDown(purchase, now, result);
+
+    const settlement = await this.uow.run((repos) => settle(repos, purchase, found, now));
+
+    for (const alert of settlement.alerts) await this.alerts.notify(alert);
+    if (settlement.kind === 'paid') result.paid.push(purchase.id);
+    if (settlement.kind === 'expired') result.expired.push(purchase.id);
+  }
+
+  /** null = la pasarela no respondió. */
+  private async findGatewayPayments(purchase: Purchase): Promise<GatewayPayment[] | null> {
     try {
-      found = await this.gateway.findPaymentsByReference(purchase.id);
+      return await this.gateway.findPaymentsByReference(purchase.id);
     } catch {
-      const graceEnd = purchase.expiresAt.getTime() + this.config.expirerGatewayGraceMinutes * 60_000;
-      if (now.getTime() < graceEnd) {
-        result.deferred.push(purchase.id);
-        return;
-      }
-      if (await this.uow.run((repos) => expireAndRelease(repos, purchase, now))) result.expired.push(purchase.id);
+      return null;
+    }
+  }
+
+  /** Dentro de la gracia espera a la próxima corrida; pasada la gracia, expira igual. */
+  private async handleGatewayDown(purchase: Purchase, now: Date, result: ExpireReservationsResult): Promise<void> {
+    const graceEnd = purchase.expiresAt.getTime() + this.config.expirerGatewayGraceMinutes * 60_000;
+    if (now.getTime() < graceEnd) {
+      result.deferred.push(purchase.id);
       return;
     }
-
-    const outcome = await this.uow.run(async (repos) => {
-      const applied = await applyFoundPayments(repos, finalPayments(found), 'expirer', now);
-      const alerts: PurchaseAlert[] = applied.flatMap((r) => r.alerts);
-      if (applied.some((r) => r.outcome === 'PAID')) return { kind: 'paid' as const, alerts };
-      // Bloquea la fila: un webhook concurrente aplica antes o después, nunca a la vez.
-      const current = await repos.purchases.findByIdForUpdate(purchase.id);
-      if (current?.status === 'PAYMENT_PENDING' && (await expireAndRelease(repos, current, now))) {
-        return { kind: 'expired' as const, alerts };
-      }
-      return { kind: 'unchanged' as const, alerts };
-    });
-
-    // Alertas después del commit (llamadas externas).
-    for (const alert of outcome.alerts) await this.alerts.notify(alert);
-    if (outcome.kind === 'paid') result.paid.push(purchase.id);
-    if (outcome.kind === 'expired') result.expired.push(purchase.id);
+    await this.expire(purchase, now, result);
   }
+}
+
+/** Aplica los pagos encontrados y, si ninguno ganó, expira la compra. Todo en la transacción recibida. */
+async function settle(
+  repos: TransactionalRepositories,
+  purchase: Purchase,
+  found: GatewayPayment[],
+  now: Date,
+): Promise<Settlement> {
+  const applied = await applyFoundPayments(repos, finalPayments(found), 'expirer', now);
+  const alerts: PurchaseAlert[] = applied.flatMap((r) => r.alerts);
+  if (applied.some((r) => r.outcome === 'PAID')) return { kind: 'paid', alerts };
+
+  // Bloquea la fila: un webhook concurrente aplica antes o después, nunca a la vez.
+  const current = await repos.purchases.findByIdForUpdate(purchase.id);
+  if (current?.status !== 'PAYMENT_PENDING') return { kind: 'unchanged', alerts };
+  const expired = await expireAndRelease(repos, current, now);
+  return { kind: expired ? 'expired' : 'unchanged', alerts };
 }
 
 /** EXPIRED condicional + devolución del stock, en la transacción recibida. false = otro ganó. */
